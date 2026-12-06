@@ -64,7 +64,7 @@ pip install -r requirements.txt
 - [x] Phase 1: `src/demand_forecasting/data_loader.py` — Built `m5_full_merged.parquet` (59,181,090 rows, partitioned by `dept_id`) and `m5_working_subset.parquet` (2,717,400 rows, 140 items × 10 stores, 4-quartile stratified with `seed=42`)
 - [x] Phase 1: `src/demand_forecasting/eda/dq_checks.py` — Verified working subset DQ (0 missing dates, 0 dtype/domain issues, NULL/blank profile, per-article sales & price fluctuation stats)
 - [x] Phase 1: `src/demand_forecasting/eda/eda.py` — Completed 14 EDA analyses (16 tables in `outputs/eda_csv/` & `outputs/eda_export/` + 16 `.png` plots in `outputs/eda_plots/`)
-- [ ] Phase 1: `src/demand_forecasting/feature_engineering/` — PySpark feature engineering pipeline
-- [ ] Phase 1: `src/demand_forecasting/model_training/` — `SparkXGBRegressor` training & evaluation
+- [x] Phase 1: `src/demand_forecasting/feature_engineering/features.py` — Chronological Train/Val/Test split + leakage-free Train features (`2,122,022` rows × `52` cols, including `event_name`, `event_in_10_days`, trend/residuals, lags, and Train-fitted `StringIndexer`)
+- [x] Phase 1: `src/demand_forecasting/model_training/train_model.py` & `evaluate_model.py` — Trained CUDA `XGB_Lean_Model` (**32.15%** store-SKU Weekly WMAPE vs `36.72%` trend, **13.76%** Network Weekly WMAPE, **-1.99%** Forecast Bias) & exported 56-day `digital_twin_demand_feed.parquet` + `sku_risk_profile.parquet` for Phase 2
 - [ ] Phase 2: 4-Tier Digital Twin, `src/agents/`, and `src/prompts/`
 - [ ] Phase 3: Streamlit Dashboard (`app.py`)
