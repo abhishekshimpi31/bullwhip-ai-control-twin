@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+*.ipynb
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+bullwhipproject/
+
+# Environment variables & secrets
+.env
+.env.*
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Spark & Hadoop artifacts
+spark-warehouse/
+metastore_db/
+derby.log
+*.crc
+
+# MLflow & saved models
+mlruns/
+mlartifacts/
+models/
+
+# Large datasets & generated artifacts
+data/raw/
+data/processed/
+*.parquet
+outputs/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Files
+hackathon_project_blueprint.md
+The Challenge Breaking the Bullwhip_additional info.txt
+Untitled document.docx

@@ -1,0 +1,19 @@
+# Core Data & Distributed Processing (Phase 1)
+pyspark
+pyarrow
+pandas
+numpy
+openpyxl
+
+# Demand Forecasting & Time-Series Modeling (Phase 1)
+xgboost
+scikit-learn
+statsmodels
+
+# Visualization & EDA (Phase 1)
+matplotlib
+seaborn
+plotly
+
+# Interactive Dashboard (Phase 3)
+streamlit
