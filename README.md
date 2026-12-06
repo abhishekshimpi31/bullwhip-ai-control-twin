@@ -60,11 +60,11 @@ pip install -r requirements.txt
 ```
 
 ## 5. Project Progress
-- [x] Project blueprint, repository README, `.gitignore`, and `requirements.txt` initialized
-- [x] Phase 1: `src/data_loader.py` — Built `m5_full_merged.parquet` (59,181,090 rows, partitioned by `dept_id`) and `m5_working_subset.parquet` (2,717,400 rows, 140 items × 10 stores, 4-quartile stratified with `seed=42`)
-- [x] Phase 1: `src/dq_checks.py` — Verified working subset DQ (0 missing dates, 0 dtype/domain issues, NULL/blank profile, per-article sales & price fluctuation stats)
-- [ ] Phase 1: `src/eda.py` — EDA tables (CSV + Excel) and plots (PNG)
-- [ ] Phase 1: `src/features.py` — PySpark feature engineering pipeline
-- [ ] Phase 1: `src/train_model.py` — `SparkXGBRegressor` training & evaluation
-- [ ] Phase 2: 4-Tier Digital Twin & Multi-Agent System
+- [x] Project blueprint, root `config.py`, `.env`, `.gitignore`, `requirements.txt`, and modular `src/` layout initialized
+- [x] Phase 1: `src/demand_forecasting/data_loader.py` — Built `m5_full_merged.parquet` (59,181,090 rows, partitioned by `dept_id`) and `m5_working_subset.parquet` (2,717,400 rows, 140 items × 10 stores, 4-quartile stratified with `seed=42`)
+- [x] Phase 1: `src/demand_forecasting/eda/dq_checks.py` — Verified working subset DQ (0 missing dates, 0 dtype/domain issues, NULL/blank profile, per-article sales & price fluctuation stats)
+- [x] Phase 1: `src/demand_forecasting/eda/eda.py` — Completed 14 EDA analyses (16 tables in `outputs/eda_csv/` & `outputs/eda_export/` + 16 `.png` plots in `outputs/eda_plots/`)
+- [ ] Phase 1: `src/demand_forecasting/feature_engineering/` — PySpark feature engineering pipeline
+- [ ] Phase 1: `src/demand_forecasting/model_training/` — `SparkXGBRegressor` training & evaluation
+- [ ] Phase 2: 4-Tier Digital Twin, `src/agents/`, and `src/prompts/`
 - [ ] Phase 3: Streamlit Dashboard (`app.py`)

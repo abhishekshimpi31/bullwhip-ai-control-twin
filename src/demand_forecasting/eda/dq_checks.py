@@ -12,57 +12,34 @@ Exports every result table as:
 - ``outputs/eda_export/<table_name>.xlsx``
 """
 
+import sys
 from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 import pandas as pd
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
-from data_loader import PROJECT_ROOT, WORKING_PARQUET_PATH, create_spark_session
-from logger import get_logger
+import config
+from src.demand_forecasting.data_loader import create_spark_session
+from src.logger import get_logger
 
 
 logger = get_logger("dq_checks")
 
 
-EDA_CSV_DIR = PROJECT_ROOT / "outputs" / "eda_csv"
-EDA_EXPORT_DIR = PROJECT_ROOT / "outputs" / "eda_export"
-
-EXPECTED_DTYPES: dict[str, str] = {
-    "id": "string",
-    "item_id": "string",
-    "dept_id": "string",
-    "cat_id": "string",
-    "store_id": "string",
-    "state_id": "string",
-    "d": "string",
-    "sales": "int",
-    "date": "date",
-    "wm_yr_wk": "int",
-    "weekday": "string",
-    "wday": "int",
-    "month": "int",
-    "year": "int",
-    "event_name_1": "string",
-    "event_type_1": "string",
-    "event_name_2": "string",
-    "event_type_2": "string",
-    "snap_CA": "int",
-    "snap_TX": "int",
-    "snap_WI": "int",
-    "sell_price": "double",
-}
-
-
 def save_dq_table(pdf: pd.DataFrame, table_name: str) -> None:
     """Save a pandas DataFrame to eda_csv (.csv) and eda_export (.csv + .xlsx)."""
-    EDA_CSV_DIR.mkdir(parents=True, exist_ok=True)
-    EDA_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    config.EDA_CSV_DIR.mkdir(parents=True, exist_ok=True)
+    config.EDA_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
 
-    csv_primary = EDA_CSV_DIR / f"{table_name}.csv"
-    csv_export = EDA_EXPORT_DIR / f"{table_name}.csv"
-    xlsx_export = EDA_EXPORT_DIR / f"{table_name}.xlsx"
+    csv_primary = config.EDA_CSV_DIR / f"{table_name}.csv"
+    csv_export = config.EDA_EXPORT_DIR / f"{table_name}.csv"
+    xlsx_export = config.EDA_EXPORT_DIR / f"{table_name}.xlsx"
 
     pdf.to_csv(csv_primary, index=False)
     pdf.to_csv(csv_export, index=False)
@@ -247,7 +224,7 @@ def check_datatypes_and_domains(df: DataFrame) -> pd.DataFrame:
 
     records = []
     for col_name, actual_dtype in df.dtypes:
-        expected_dtype = EXPECTED_DTYPES.get(col_name, "unknown")
+        expected_dtype = config.EXPECTED_M5_DTYPES.get(col_name, "unknown")
         dtype_match = actual_dtype == expected_dtype
         invalid_cnt = int(domain_counts.get(col_name, 0))
         issues = []
@@ -271,7 +248,7 @@ def check_datatypes_and_domains(df: DataFrame) -> pd.DataFrame:
     return pd.DataFrame(records)
 
 
-def run_dq_checks(parquet_path: Path = WORKING_PARQUET_PATH) -> None:
+def run_dq_checks(parquet_path: Path = config.WORKING_PARQUET_PATH) -> None:
     """Run all 4 DQ checks on the working subset Parquet and export CSV + Excel tables."""
     spark = create_spark_session(app_name="Bullwhip_M5_DQChecks")
     try:

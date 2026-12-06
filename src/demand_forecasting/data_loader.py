@@ -9,27 +9,25 @@ import os
 import sys
 from pathlib import Path
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
-from logger import get_logger
+import config
+from src.logger import get_logger
 
 
 logger = get_logger("data_loader")
 
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-RAW_DATA_DIR = PROJECT_ROOT / "data" / "rawdata"
-PROCESSED_DATA_DIR = PROJECT_ROOT / "data" / "processed"
-FULL_PARQUET_PATH = PROCESSED_DATA_DIR / "m5_full_merged.parquet"
-WORKING_PARQUET_PATH = PROCESSED_DATA_DIR / "m5_working_subset.parquet"
-
-
 def create_spark_session(
     app_name: str = "Bullwhip_M5_DataLoader",
-    driver_memory: str = "8g",
-    shuffle_partitions: int = 28,
+    driver_memory: str = config.SPARK_DRIVER_MEMORY,
+    shuffle_partitions: int = config.SPARK_SHUFFLE_PARTITIONS,
 ) -> SparkSession:
     """Create a local PySpark session tuned for 16 GB RAM."""
     os.environ["PYSPARK_PYTHON"] = sys.executable
@@ -37,26 +35,26 @@ def create_spark_session(
 
     spark = (
         SparkSession.builder.appName(app_name)
-        .master("local[*]")
+        .master(config.SPARK_MASTER)
         .config("spark.driver.memory", driver_memory)
         .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
         .config("spark.sql.adaptive.enabled", "true")
-        .config("spark.sql.parquet.compression.codec", "snappy")
+        .config("spark.sql.parquet.compression.codec", config.PARQUET_COMPRESSION)
         .getOrCreate()
     )
-    spark.sparkContext.setLogLevel("WARN")
+    spark.sparkContext.setLogLevel(config.SPARK_LOG_LEVEL)
     logger.info("Initialized SparkSession '%s' (driver_memory=%s, shuffle_partitions=%s)", app_name, driver_memory, shuffle_partitions)
     return spark
 
 
 def load_raw_m5_tables(
     spark: SparkSession,
-    raw_dir: Path = RAW_DATA_DIR,
+    raw_dir: Path = config.RAW_DATA_DIR,
 ) -> tuple[DataFrame, DataFrame, DataFrame]:
     """Load raw Kaggle M5 CSV files (sales_train_evaluation, calendar, sell_prices)."""
-    sales_path = str(raw_dir / "sales_train_evaluation.csv")
-    calendar_path = str(raw_dir / "calendar.csv")
-    prices_path = str(raw_dir / "sell_prices.csv")
+    sales_path = str(raw_dir / config.RAW_SALES_FILE.name)
+    calendar_path = str(raw_dir / config.RAW_CALENDAR_FILE.name)
+    prices_path = str(raw_dir / config.RAW_PRICES_FILE.name)
 
     sales_df = spark.read.csv(sales_path, header=True)
 
@@ -107,11 +105,11 @@ def unpivot_and_merge_m5(
 def save_parquet(
     df: DataFrame,
     output_path: Path,
-    partition_col: str | None = "dept_id",
+    partition_col: str | None = config.PARQUET_PARTITION_COL,
 ) -> None:
     """Write a Spark DataFrame to Snappy-compressed Parquet."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    writer = df.write.mode("overwrite").option("compression", "snappy")
+    writer = df.write.mode("overwrite").option("compression", config.PARQUET_COMPRESSION)
     if partition_col:
         writer = writer.partitionBy(partition_col)
     writer.parquet(str(output_path))
@@ -119,9 +117,9 @@ def save_parquet(
 
 def sample_working_subset(
     full_df: DataFrame,
-    items_per_quartile: int = 5,
-    num_quartiles: int = 4,
-    seed: int = 42,
+    items_per_quartile: int = config.ITEMS_PER_QUARTILE,
+    num_quartiles: int = config.NUM_VOLUME_QUARTILES,
+    seed: int = config.RANDOM_SEED,
 ) -> tuple[DataFrame, DataFrame]:
     """Select representative items per department using deterministic quartile stratification.
 
@@ -184,12 +182,12 @@ def print_dataset_summary(df: DataFrame, label: str) -> None:
 
 
 def run_data_pipeline(
-    raw_dir: Path = RAW_DATA_DIR,
-    full_parquet_path: Path = FULL_PARQUET_PATH,
-    working_parquet_path: Path = WORKING_PARQUET_PATH,
-    items_per_quartile: int = 5,
-    num_quartiles: int = 4,
-    seed: int = 42,
+    raw_dir: Path = config.RAW_DATA_DIR,
+    full_parquet_path: Path = config.FULL_PARQUET_PATH,
+    working_parquet_path: Path = config.WORKING_PARQUET_PATH,
+    items_per_quartile: int = config.ITEMS_PER_QUARTILE,
+    num_quartiles: int = config.NUM_VOLUME_QUARTILES,
+    seed: int = config.RANDOM_SEED,
 ) -> None:
     """Execute full M5 ingestion -> single-source Parquet -> working subset Parquet."""
     spark = create_spark_session()
