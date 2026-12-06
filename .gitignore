@@ -39,9 +39,11 @@ models/
 
 # Large datasets & generated artifacts
 data/raw/
+data/rawdata/
 data/processed/
 *.parquet
 outputs/
+logs/
 
 # IDE & OS files
 .vscode/
@@ -54,3 +56,6 @@ desktop.ini
 hackathon_project_blueprint.md
 The Challenge Breaking the Bullwhip_additional info.txt
 Untitled document.docx
+
+# Data Files
+data/rawdata/

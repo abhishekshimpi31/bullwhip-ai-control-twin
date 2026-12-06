@@ -23,8 +23,12 @@ We are building an AI-powered **Demand Forecasting, Digital Twin, and Multi-Agen
 ## 3. Dataset & Scope
 
 ### Data Source: Kaggle M5 Forecasting (Walmart Retail)
-We use real-world US retail sales data from the **Kaggle M5** dataset (`sales_train_evaluation.csv`, `calendar.csv`, `sell_prices.csv`) instead of synthetic demand data to ensure realistic seasonality, promotions/events, and post-event troughs.
+We use real-world US retail sales data from the **Kaggle M5** dataset instead of synthetic demand data to ensure realistic seasonality, promotions/events, and post-event troughs.
 
+- **Local Raw Data Path (Not Tracked in Git):** Place the Kaggle M5 CSV files in `data/rawdata/`:
+  - `data/rawdata/sales_train_evaluation.csv` *(primary sales file used)*
+  - `data/rawdata/calendar.csv`
+  - `data/rawdata/sell_prices.csv`
 - **Time Horizon:** 1,941 daily periods (`2011-01-29` to `2016-05-22`).
 - **Full Hierarchy:** 3 States (`CA`, `TX`, `WI`) → 10 Stores → 3 Categories (`FOODS`, `HOUSEHOLD`, `HOBBIES`) → 7 Departments (`FOODS_1–3`, `HOUSEHOLD_1–2`, `HOBBIES_1–2`) → 3,049 unique items (30,490 store-item series; ~59M daily rows).
 - **Calendar Rule:** US calendar and Sunday sales are kept intact (Sundays are key weekend retail peak days).
@@ -57,7 +61,8 @@ pip install -r requirements.txt
 
 ## 5. Project Progress
 - [x] Project blueprint, repository README, `.gitignore`, and `requirements.txt` initialized
-- [ ] Phase 1: `src/data_loader.py` — M5 ingestion, percentile sampling, unpivoting, and Parquet export
+- [x] Phase 1: `src/data_loader.py` — Built `m5_full_merged.parquet` (59,181,090 rows, partitioned by `dept_id`) and `m5_working_subset.parquet` (2,717,400 rows, 140 items × 10 stores, 4-quartile stratified with `seed=42`)
+- [x] Phase 1: `src/dq_checks.py` — Verified working subset DQ (0 missing dates, 0 dtype/domain issues, NULL/blank profile, per-article sales & price fluctuation stats)
 - [ ] Phase 1: `src/eda.py` — EDA tables (CSV + Excel) and plots (PNG)
 - [ ] Phase 1: `src/features.py` — PySpark feature engineering pipeline
 - [ ] Phase 1: `src/train_model.py` — `SparkXGBRegressor` training & evaluation
