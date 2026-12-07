@@ -67,7 +67,8 @@ def _call_with_model_fallback(
     gen_config,
 ):
     """Try primary model and cleanly fall back across GEMINI_FALLBACK_MODELS on 404/429/503."""
-    candidates = [model_name] + [m for m in config.GEMINI_FALLBACK_MODELS if m != model_name]
+    fallback_models = getattr(config, "GEMINI_FALLBACK_MODELS", ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
+    candidates = [model_name] + [m for m in fallback_models if m != model_name]
     last_exc = None
     for idx, candidate in enumerate(candidates):
         try:
@@ -107,7 +108,7 @@ def call_gemini_text(
 
         client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=config.GEMINI_TIMEOUT_MS),
+            http_options=types.HttpOptions(timeout=getattr(config, "GEMINI_TIMEOUT_MS", 15000)),
         )
         model_name = model_override or get_model_name()
         gen_config = types.GenerateContentConfig(
@@ -141,7 +142,7 @@ def call_gemini_json(
 
         client = genai.Client(
             api_key=api_key,
-            http_options=types.HttpOptions(timeout=config.GEMINI_TIMEOUT_MS),
+            http_options=types.HttpOptions(timeout=getattr(config, "GEMINI_TIMEOUT_MS", 15000)),
         )
         model_name = model_override or get_model_name()
         gen_config = types.GenerateContentConfig(

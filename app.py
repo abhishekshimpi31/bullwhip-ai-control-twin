@@ -26,6 +26,12 @@ import streamlit as st
 import config
 from src.agents.coordinating_agent import run_control_tower
 from src.agents.llm_client import get_model_name, is_llm_available
+from src.demand_forecasting.model_training.drift_monitor import (
+    compute_article_reality_scorecard,
+    compute_feature_drift_summary,
+    compute_weekly_accuracy_and_drift,
+    filter_feed_by_scope,
+)
 from src.digital_twin import TIER_ORDER, load_supply_chain_config, load_twin_inputs
 from src.logger import get_logger
 
@@ -96,8 +102,8 @@ def _build_bullwhip_wave_chart(trace_a: pd.DataFrame, trace_b: pd.DataFrame, bes
         xaxis_title="Date",
         yaxis_title="Daily Units",
         hovermode="x unified",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        margin=dict(l=20, r=20, t=60, b=20),
+        legend=dict(orientation="h", yanchor="top", y=-0.20, xanchor="center", x=0.5),
+        margin=dict(l=20, r=20, t=55, b=75),
     )
     return fig
 
@@ -128,7 +134,8 @@ def _build_bullwhip_ladder_chart(mode_a_kpis: dict, mode_b_kpis: dict) -> go.Fig
         title="4-Tier Bullwhip Amplification Ladder (Var(Orders) / Var(POS Demand))",
         yaxis_title="Bullwhip Ratio (x)",
         barmode="group",
-        margin=dict(l=20, r=20, t=55, b=20),
+        legend=dict(orientation="h", yanchor="top", y=-0.20, xanchor="center", x=0.5),
+        margin=dict(l=20, r=20, t=55, b=75),
     )
     return fig
 
@@ -157,7 +164,8 @@ def _build_cost_breakdown_chart(mode_a_kpis: dict, mode_b_kpis: dict) -> go.Figu
         title="Supply Chain Cost & Lost Revenue Breakdown ($)",
         yaxis_title="USD ($)",
         barmode="group",
-        margin=dict(l=20, r=20, t=55, b=20),
+        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="center", x=0.5),
+        margin=dict(l=20, r=20, t=55, b=80),
     )
     return fig
 
@@ -182,8 +190,8 @@ def _build_tier_deep_dive_chart(trace_a: pd.DataFrame, trace_b: pd.DataFrame, ti
         xaxis_title="Date",
         yaxis_title="Units",
         hovermode="x unified",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        margin=dict(l=20, r=20, t=60, b=20),
+        legend=dict(orientation="h", yanchor="top", y=-0.20, xanchor="center", x=0.5),
+        margin=dict(l=20, r=20, t=55, b=75),
     )
     return fig
 
@@ -198,25 +206,37 @@ if "ct_result" not in st.session_state:
 if "last_chat_query" not in st.session_state:
     st.session_state["last_chat_query"] = ""
 
-# === Header ===
+# === Header & Top-Level Page Navigation ===
 st.title(":material/hub: Bullwhip AI Control Twin")
 st.caption(
-    "Predictive Demand Forecasting (Kaggle M5 + CUDA XGBoost) · 4-Tier Asymmetric Beer Game Digital Twin · "
-    "4 Collaborating Supply Chain AI Agents"
+    "Demand Forecasting (Kaggle M5 + XGBoost) · 4-Tier Digital Twin · "
+    "Autonomous Multi-Agent Supply Chain Control Tower"
 )
 
-input_mode = st.segmented_control(
-    "Control interface mode",
-    options=["Dashboard controls", "AI Control Tower chatbot"],
-    default="Dashboard controls",
-    label_visibility="collapsed",
-)
+nav_col, mode_col = st.columns([1.2, 1.0])
+with nav_col:
+    active_page = st.segmented_control(
+        "Workspace page",
+        options=["AI Control Tower", "Forecast Reality & Model Health"],
+        default="AI Control Tower",
+        label_visibility="collapsed",
+    )
+with mode_col:
+    input_mode = st.segmented_control(
+        "Control interface mode",
+        options=["Dashboard controls", "AI Control Tower chatbot"],
+        default="Dashboard controls",
+        label_visibility="collapsed",
+    ) if active_page == "AI Control Tower" else "Dashboard controls"
 
 # === Sidebar Configuration (Always Visible & Interactive) ===
 with st.sidebar:
     st.header(":material/tune: Scenario & network controls")
     if llm_ready:
-        st.success(f"Gemini Advisor ready (`{config.ADVISOR_GEMINI_MODEL}`)", icon=":material/check_circle:")
+        st.success(
+            f"Gemini Advisor ready (`{getattr(config, 'ADVISOR_GEMINI_MODEL', 'gemini-3.5-flash')}`)",
+            icon=":material/check_circle:",
+        )
     else:
         st.info("Running in deterministic offline mode (set `GEMINI_API_KEY` in `.env` for LLM).", icon=":material/info:")
 
@@ -265,6 +285,19 @@ with st.sidebar:
         help="Inspect a single store (e.g. CA_3, highest revenue) or ALL stores combined.",
     )
 
+    art_pool = feed_df
+    if cat_opt != "ALL":
+        art_pool = art_pool[art_pool["cat_id"] == cat_opt]
+    if dept_opt != "ALL":
+        art_pool = art_pool[art_pool["dept_id"] == dept_opt]
+    article_choices = ["ALL"] + sorted(art_pool["item_id"].unique().tolist())
+    article_opt = st.selectbox(
+        "Article (SKU)",
+        article_choices,
+        index=0,
+        help="Select ALL to scan every article in the store/department automatically, or pick ONE specific article to analyze in isolation.",
+    )
+
     selected_scope = {}
     if cat_opt != "ALL":
         selected_scope["cat_id"] = cat_opt
@@ -274,6 +307,8 @@ with st.sidebar:
         selected_scope["state_id"] = state_opt
     if store_opt != "ALL":
         selected_scope["store_id"] = store_opt
+    if article_opt != "ALL":
+        selected_scope["item_id"] = article_opt
 
     st.divider()
     st.subheader("2. External disruption scenario")
@@ -446,24 +481,201 @@ with st.sidebar:
         width="stretch",
     )
 
-# === Execute Control Tower based on active mode ===
+# === PAGE 2: FORECAST REALITY & MODEL HEALTH (DRIFT MONITOR) ===
+if active_page == "Forecast Reality & Model Health":
+    scope_txt = ", ".join(f"{k}={v}" for k, v in selected_scope.items()) if selected_scope else "All 10 Stores & 140 Products"
+    st.subheader(f":material/monitoring: Forecast vs. Reality & Model Health — `{scope_txt}`")
+    st.caption(
+        "Tracks how close our XGBoost demand forecast stays to actual customer sales across stores, departments, "
+        "and individual articles—and flags automatically if model accuracy drifts."
+    )
+
+    wk_drift_df, health = compute_weekly_accuracy_and_drift(feed_df, scope=selected_scope)
+    feat_drift_df = compute_feature_drift_summary(filter_feed_by_scope(feed_df, selected_scope))
+    art_reality_df = compute_article_reality_scorecard(feed_df, scope=selected_scope)
+
+    # Plain-English Traffic Light Banner
+    if health.get("health_status") == "Healthy":
+        st.success(health["health_note"], title="Model Health: Healthy", icon=":material/check_circle:")
+    elif health.get("health_status") == "Watch":
+        st.warning(health["health_note"], title="Model Health: Watch", icon=":material/visibility:")
+    else:
+        st.error(health.get("health_note", "No data available."), title="Model Health: Retrain Needed", icon=":material/error:")
+
+    # Top 4 Standard Industrial Forecast KPIs
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric(
+        "Live Forecast Accuracy",
+        f"{health.get('test_avg_accuracy_pct', 0):.1f}%",
+        f"{health.get('accuracy_drift_pts', 0):+.2f} pts vs Validation",
+        border=True,
+        help="Weekly volume-weighted Forecast Accuracy (100% minus Weekly WMAPE). Higher is better.",
+    )
+    m2.metric(
+        "Validation Baseline Accuracy",
+        f"{health.get('val_avg_accuracy_pct', 0):.1f}%",
+        "Weeks 1–4 benchmark",
+        border=True,
+        help="Average weekly accuracy achieved on the 4-week validation window before live Test weeks.",
+    )
+    m3.metric(
+        "Live Forecast Bias",
+        f"{health.get('test_avg_bias_pct', 0):+.1f}%",
+        "Target: within ±5%",
+        border=True,
+        help="Positive (+) means over-forecasting (warehouse overstock risk); Negative (-) means under-forecasting (store stockout risk).",
+    )
+    m4.metric(
+        "Model Health Status",
+        health.get("health_status", "N/A"),
+        "Auto-checked weekly",
+        border=True,
+        help="Healthy: accuracy drift < 3 pts & bias within ±5%. Watch: minor shift. Retrain Needed: accuracy drop > 6 pts or bias > 10%.",
+    )
+
+    # Chart 1: Daily Actual vs. XGBoost Forecast Reality Check for the Selected Scope
+    scoped_feed = filter_feed_by_scope(feed_df, selected_scope)
+    daily_reality = (
+        scoped_feed.groupby("date", as_index=False)[["sales", "final_forecast", "trend_forecast_28_days"]]
+        .sum()
+        .sort_values("date")
+    )
+    c1, c2 = st.columns(2)
+    with c1:
+        fig_real = go.Figure()
+        fig_real.add_trace(go.Scatter(x=daily_reality["date"], y=daily_reality["sales"], name="Actual Customer Sales", line=dict(color="#1f77b4", width=2.5)))
+        fig_real.add_trace(go.Scatter(x=daily_reality["date"], y=daily_reality["final_forecast"], name="XGBoost Forecast", line=dict(color="#2ca02c", width=2.5)))
+        fig_real.add_trace(go.Scatter(x=daily_reality["date"], y=daily_reality["trend_forecast_28_days"], name="Simple 28-Day Average", line=dict(color="#ff7f0e", dash="dash")))
+        fig_real.update_layout(
+            title=f"Daily Forecast vs. Reality (56 Days) — {scope_txt}",
+            yaxis_title="Daily Units",
+            hovermode="x unified",
+            legend=dict(orientation="h", yanchor="top", y=-0.20, xanchor="center", x=0.5),
+            margin=dict(l=20, r=20, t=55, b=75),
+        )
+        st.plotly_chart(fig_real, width="stretch")
+
+    with c2:
+        if not wk_drift_df.empty:
+            fig_drift = go.Figure()
+            fig_drift.add_trace(
+                go.Scatter(
+                    x=wk_drift_df["week_label"],
+                    y=wk_drift_df["forecast_accuracy_pct"],
+                    name="XGBoost Accuracy (%)",
+                    mode="lines+markers",
+                    line=dict(color="#2ca02c", width=3),
+                )
+            )
+            fig_drift.add_trace(
+                go.Scatter(
+                    x=wk_drift_df["week_label"],
+                    y=wk_drift_df["trend_accuracy_pct"],
+                    name="Simple 28-Day Average (%)",
+                    mode="lines+markers",
+                    line=dict(color="#ff7f0e", dash="dash"),
+                )
+            )
+            fig_drift.update_layout(
+                title="8-Week Accuracy Drift Monitor (Validation W1–4 vs. Live Test W5–8)",
+                yaxis_title="Forecast Accuracy (%)",
+                hovermode="x unified",
+                legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="center", x=0.5),
+                margin=dict(l=20, r=20, t=55, b=80),
+            )
+            st.plotly_chart(fig_drift, width="stretch")
+
+    # 4-Quadrant Article Attention Matrix (Actual Demand vs. Forecast Accuracy)
+    if not art_reality_df.empty and len(art_reality_df) > 1:
+        st.subheader(":material/crisis_alert: Article Attention Matrix (Actual Demand vs. Forecast Accuracy)")
+        acc_target = 65.0 if selected_scope.get("store_id") else 75.0
+        demand_med = float(art_reality_df["actual_28d_units"].median())
+        plot_art = art_reality_df.copy()
+
+        def _quadrant(row):
+            high_d = row["actual_28d_units"] >= demand_med
+            high_a = row["forecast_accuracy_pct"] >= acc_target
+            if high_d and not high_a:
+                return "High Demand · Low Accuracy (Immediate Attention)"
+            if high_d and high_a:
+                return "High Demand · High Accuracy (Star Performers)"
+            if not high_d and not high_a:
+                return "Low Demand · Low Accuracy (Monitor / Long-Tail)"
+            return "Low Demand · High Accuracy (Stable Low-Volume)"
+
+        plot_art["quadrant"] = plot_art.apply(_quadrant, axis=1)
+        quad_colors = {
+            "High Demand · Low Accuracy (Immediate Attention)": "#d62728",
+            "High Demand · High Accuracy (Star Performers)": "#2ca02c",
+            "Low Demand · Low Accuracy (Monitor / Long-Tail)": "#ff7f0e",
+            "Low Demand · High Accuracy (Stable Low-Volume)": "#1f77b4",
+        }
+        fig_quad = px.scatter(
+            plot_art,
+            x="actual_28d_units",
+            y="forecast_accuracy_pct",
+            color="quadrant",
+            color_discrete_map=quad_colors,
+            hover_data=["item_id", "dept_id", "forecast_28d_units", "forecast_bias_pct", "tracking_status"],
+            title=f"Each Dot = 1 Article (Accuracy Benchmark = {acc_target:.0f}% | Median Demand = {demand_med:.0f} units)",
+            labels={
+                "actual_28d_units": "Actual 28-Day Demand (Units)",
+                "forecast_accuracy_pct": "Forecast Accuracy (%)",
+                "quadrant": "Action Quadrant",
+            },
+        )
+        fig_quad.update_traces(marker=dict(size=10, opacity=0.85, line=dict(width=1, color="white")))
+        fig_quad.add_vline(x=demand_med, line_dash="dash", line_color="#aaaaaa", annotation_text="Median Demand")
+        fig_quad.add_hline(y=acc_target, line_dash="dash", line_color="#d62728", annotation_text=f"Target ({acc_target:.0f}%)")
+        fig_quad.update_layout(
+            legend=dict(orientation="h", yanchor="top", y=-0.20, xanchor="center", x=0.5),
+            margin=dict(l=20, r=20, t=55, b=95),
+            height=480,
+        )
+        st.plotly_chart(fig_quad, width="stretch")
+
+        urgent_df = plot_art[plot_art["quadrant"] == "High Demand · Low Accuracy (Immediate Attention)"].sort_values(
+            "actual_28d_units", ascending=False
+        )
+        if not urgent_df.empty:
+            st.warning(
+                f"**{len(urgent_df)} high-demand articles** sit below the {acc_target:.0f}% accuracy benchmark and need immediate attention: "
+                f"`{', '.join(urgent_df['item_id'].head(8).tolist())}`",
+                title="Immediate Attention Articles (High Demand · Low Accuracy)",
+                icon=":material/priority_high:",
+            )
+        else:
+            st.success(
+                f"All high-demand articles in this selection meet or exceed the {acc_target:.0f}% forecast accuracy benchmark!",
+                title="Zero High-Demand Accuracy Alerts",
+                icon=":material/check_circle:",
+            )
+
+    st.subheader("Data & Input Signal Stability (Drift Check)")
+    st.dataframe(feat_drift_df, width="stretch", hide_index=True)
+
+    st.subheader("Article-Level Forecast vs. Reality Scorecard (28-Day Live Test)")
+    st.dataframe(art_reality_df, width="stretch", hide_index=True)
+    st.stop()
+
+# === PAGE 1: AI CONTROL TOWER ===
 if input_mode == "AI Control Tower chatbot":
     with st.container(border=True):
         st.subheader(":material/smart_toy: Natural-language what-if & disruption copilot")
         st.caption(
-            "Ask any supply-chain scenario or paste an external supplier/weather alert. "
-            "Agent 1 extracts explicit parameters (never guessing vague durations) and runs the exact same 4-tier Digital Twin."
+            "Ask about any store, department, or specific article (e.g., FOODS_3_664 in CA_3), or paste an external disruption alert. "
+            "Agent 1 extracts explicit parameters and runs the exact same 4-tier Digital Twin."
         )
         ex_cols = st.columns(3)
-        ex1 = ex_cols[0].button("FOODS_3 @ CA_3: +30% 14d + 10d delay", width="stretch")
+        ex1 = ex_cols[0].button("Article FOODS_3_664 @ CA_3 (+30% 14d)", width="stretch")
         ex2 = ex_cols[1].button("Heavy snow in Wisconsin (WI) for FOODS", width="stretch")
         ex3 = ex_cols[2].button("HOUSEHOLD @ TX: 2-week factory delay", width="stretch")
 
-        chat_prompt = st.chat_input("e.g., What if demand for FOODS_3 in CA_3 jumps 30% for 14 days while our factory is delayed 10 days?")
+        chat_prompt = st.chat_input("e.g., Check article FOODS_3_664 in store CA_3 with a 30% demand jump for 14 days and 10 day factory delay")
 
         active_query = None
         if ex1:
-            active_query = "What happens if demand for FOODS_3 in CA_3 jumps 30% for the next 14 days while our factory has a 10 day delivery delay?"
+            active_query = "What happens if demand for article FOODS_3_664 in store CA_3 jumps 30% for the next 14 days while our factory has a 10 day delivery delay?"
         elif ex2:
             active_query = "Heavy snow warning in Wisconsin for FOODS next week — how should we protect fill rate and suppress Bullwhip?"
         elif ex3:
@@ -611,6 +823,20 @@ with tab_exec:
         _build_bullwhip_wave_chart(sim["mode_a_trace"], sim["best_mode_b_trace"], sim["best_policy_name"]),
         width="stretch",
     )
+
+    # Forecast-Driven Auto-Flagged Surging Articles Table (Connects XGBoost Directly to Agents!)
+    surging_tbl = res.get("surging_articles_table")
+    surging_cnt = brief["forecast_diagnostics"].get("surging_articles_count", 0)
+    st.subheader(":material/trending_up: Forecast-Driven Article Action Table (Auto-Detected from XGBoost)")
+    st.caption(
+        f"Our XGBoost demand model automatically scanned all articles in `{scope_label}` and flagged "
+        f"**{surging_cnt} articles** with real forecasted demand surges. Below are the top articles simulated "
+        "individually through the 4-Tier Digital Twin with recommended actions."
+    )
+    if surging_tbl is not None and not surging_tbl.empty:
+        st.dataframe(surging_tbl, width="stretch", hide_index=True)
+    else:
+        st.info("No surging articles flagged in this selection.", icon=":material/info:")
 
 with tab_pnl:
     st.subheader("3-Tier Executive Priority & P&L Trade-Off Comparison")

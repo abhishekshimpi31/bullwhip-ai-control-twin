@@ -24,6 +24,7 @@ import pandas as pd
 
 import config
 from src.agents.llm_client import call_gemini_json
+from src.demand_forecasting.model_training.drift_monitor import scan_forecast_surges
 from src.digital_twin import (
     load_supply_chain_config,
     load_twin_inputs,
@@ -89,6 +90,9 @@ def _deterministic_parse_query(user_query: str) -> dict:
     q_lower = user_query.lower()
 
     scope = {}
+    item_match = re.search(r"\b((?:FOODS|HOUSEHOLD|HOBBIES)_[123]_\d{3})\b", q_upper)
+    if item_match:
+        scope["item_id"] = item_match.group(1)
     for s in VALID_STORES:
         if s in q_upper:
             scope["store_id"] = s
@@ -220,6 +224,8 @@ def run_demand_signal_agent(
         signal_summary = f"Dashboard scenario '{final_shock['label']}' configured for scope={final_scope or 'ALL_NETWORK'}."
 
     daily_df, scope_meta = prepare_scope_demand_series(feed_df, risk_df, scope=final_scope)
+    surge_scan_df = scan_forecast_surges(feed_df, risk_df, scope=final_scope)
+    surging_count = int((surge_scan_df["forecast_signal"] == "Demand Surge").sum()) if not surge_scan_df.empty else 0
 
     # Summarize SKU risk & event/SNAP exposure within scope
     sub_risk = risk_df.copy()
@@ -253,7 +259,9 @@ def run_demand_signal_agent(
             "avg_val_bias_pct": avg_val_bias,
             "event_lookahead_days_in_horizon": event_window_days,
             "snap_days_in_horizon": snap_days,
+            "surging_articles_count": surging_count,
         },
+        "surge_scan_df": surge_scan_df,
         "daily_demand_df": daily_df,
     }
     logger.info(

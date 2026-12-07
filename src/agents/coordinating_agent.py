@@ -23,9 +23,13 @@ import pandas as pd
 import config
 from src.agents.demand_signal_agent import run_demand_signal_agent
 from src.agents.inventory_planning_agent import generate_candidate_policies
-from src.agents.llm_client import call_gemini_text
+from src.agents.llm_client import call_gemini_json
 from src.agents.simulation_agent import run_simulation_agent
-from src.digital_twin import load_supply_chain_config, load_twin_inputs
+from src.digital_twin import (
+    load_supply_chain_config,
+    load_twin_inputs,
+    prepare_scope_demand_series,
+)
 from src.logger import get_logger
 from src.prompts.coordinating_prompt import (
     COORDINATING_SYSTEM_PROMPT,
@@ -85,33 +89,100 @@ def build_coordinated_action_plan(demand_brief: dict, sim_result: dict) -> dict:
     }
 
 
-def _build_deterministic_memo(demand_brief: dict, sim_result: dict, action_plan: dict) -> str:
-    """Fallback plain-English executive brief when Gemini API is disabled or unavailable."""
+def _build_deterministic_advice(demand_brief: dict, sim_result: dict, action_plan: dict) -> dict:
+    """Fixed 5-field plain-English executive advice structure (zero randomness)."""
     ma = sim_result["mode_a_kpis"]
     mb = sim_result["best_mode_b_kpis"]
     proc = action_plan["procurement_adjustments"]
     prod = action_plan["production_adjustments"]
-    scope_txt = ", ".join(f"{k}={v}" for k, v in demand_brief["scope"].items()) if demand_brief["scope"] else "all stores and products"
-    overtime_txt = "extra overtime shifts are enabled if needed" if prod["overtime_allowed"] else "expensive factory overtime is completely avoided"
-    expedite_txt = "faster expedited shipping is used to bypass delays" if proc["expedite_transport_enabled"] else "standard low-cost shipping is kept (no expensive rush freight)"
-    return (
-        f"### 1. What Happened & Our Recommendation ({mb['decision_tier']})\n"
-        f"Under **{demand_brief['shock_cfg']['label']}** for **{scope_txt}**, traditional disconnected ordering "
-        f"(Mode A) causes wild factory order swings (**{ma['factory_bullwhip']:.2f}x** larger than real customer demand). "
-        f"Our coordinated AI plan cuts those swings by **{mb['bullwhip_reduction_pct']:.1f}%** while keeping shelves stocked.\n\n"
-        f"### 2. Action Plan for Stores & Warehouses (Purchasing)\n"
-        f"- **Share one customer forecast** across Stores, Warehouses, Distributors, and the Factory so teams stop guessing and panic-ordering.\n"
-        f"- **Hold a smart safety cushion** (~{proc['prebuild_days']:.1f} days of early buffer before busy/disrupted periods) and shift up to **{proc['cross_store_transfer_share_pct']:.0f}%** of needed stock between stores.\n"
-        f"- **Shipping:** {expedite_txt}, cutting warehouse order spikes by **{proc['warehouse_peak_order_reduction_pct']:.1f}%**.\n\n"
-        f"### 3. Action Plan for the Factory (Production)\n"
-        f"- **Run a steady daily schedule** averaging **{prod['factory_avg_daily_production_units']:.1f} units/day** instead of swinging up to {prod['factory_peak_order_mode_a_units']:.1f} units/day (**-{prod['factory_peak_order_reduction_pct']:.1f}%** smaller peak).\n"
-        f"- **Capacity:** {overtime_txt} (overtime cost drops from **${prod['overtime_cost_mode_a_usd']:,.2f}** to **${prod['overtime_cost_mode_b_usd']:,.2f}**).\n\n"
-        f"### 4. Bottom-Line Business Impact (Sales, Costs & Profit)\n"
-        f"- **Customer Orders Filled:** {ma['fill_rate_pct']:.1f}% → **{mb['fill_rate_pct']:.1f}%** (protects **${mb['lost_revenue_saved_usd']:,.2f}** in sales).\n"
-        f"- **Supply Chain Costs:** ${ma['total_sc_cost_usd']:,.2f} → **${mb['total_sc_cost_usd']:,.2f}** (saves **${mb['sc_cost_savings_usd']:,.2f}**).\n"
-        f"- **Net Profit & Margin:** ${ma['net_profit_usd']:,.2f} ({ma['net_profit_margin_pct']:.1f}%) → "
-        f"**${mb['net_profit_usd']:,.2f} ({mb['net_profit_margin_pct']:.1f}%)** — an extra **${mb['net_profit_gain_usd']:+,.2f}** in profit ({mb['margin_delta_pts']:+.1f} pts margin)."
+    scope_txt = (
+        ", ".join(f"{k}={v}" for k, v in demand_brief["scope"].items())
+        if demand_brief["scope"]
+        else "All 10 Stores & 140 Products"
     )
+    overtime_txt = (
+        "Allow flexible overtime shifts only when needed"
+        if prod["overtime_allowed"]
+        else "Avoid expensive factory overtime completely"
+    )
+    expedite_txt = (
+        "Use faster rush shipping to bypass transit delays"
+        if proc["expedite_transport_enabled"]
+        else "Keep standard low-cost shipping (no rush freight surcharges)"
+    )
+
+    return {
+        "headline_verdict": (
+            f"Approve the AI-Coordinated Plan ({mb['decision_tier']}) for {scope_txt}: "
+            f"it cuts factory order swings by {mb['bullwhip_reduction_pct']:.1f}% while keeping "
+            f"{mb['fill_rate_pct']:.1f}% of customer demand in stock."
+        ),
+        "risk_alert": (
+            f"Under traditional disconnected ordering (Mode A), factory orders swing "
+            f"{ma['factory_bullwhip']:.2f}x wider than real customer demand, resulting in "
+            f"${ma['lost_revenue_usd']:,.2f} in lost sales and ${ma['total_sc_cost_usd']:,.2f} in supply chain costs."
+        ),
+        "store_and_warehouse_actions": [
+            (
+                f"Share one unified customer demand forecast across stores, warehouses, distributors, and the factory, "
+                f"holding ~{proc['prebuild_days']:.1f} days of early buffer ahead of busy periods "
+                f"(cuts warehouse order spikes by {proc['warehouse_peak_order_reduction_pct']:.1f}%)."
+            ),
+            (
+                f"{expedite_txt}, and allow up to {proc['cross_store_transfer_share_pct']:.0f}% stock sharing "
+                f"between stores to cover local shortfalls without triggering new factory orders."
+            ),
+        ],
+        "factory_actions": [
+            (
+                f"Keep daily factory output steady around {prod['factory_avg_daily_production_units']:.1f} units/day, "
+                f"cutting peak order spikes from {prod['factory_peak_order_mode_a_units']:.1f} down to "
+                f"{prod['factory_peak_order_mode_b_units']:.1f} units/day (-{prod['factory_peak_order_reduction_pct']:.1f}%)."
+            ),
+            (
+                f"{overtime_txt} (overtime cost moves from ${prod['overtime_cost_mode_a_usd']:,.2f} to "
+                f"${prod['overtime_cost_mode_b_usd']:,.2f}) and reduce factory Bullwhip from "
+                f"{ma['factory_bullwhip']:.2f}x to {mb['factory_bullwhip']:.2f}x."
+            ),
+        ],
+        "financial_tradeoff": (
+            f"Protects ${mb['lost_revenue_saved_usd']:,.2f} in lost sales and saves ${mb['sc_cost_savings_usd']:,.2f} "
+            f"in supply chain costs, moving Net Profit from ${ma['net_profit_usd']:,.2f} ({ma['net_profit_margin_pct']:.1f}% margin) "
+            f"to ${mb['net_profit_usd']:,.2f} ({mb['net_profit_margin_pct']:.1f}% margin, {mb['net_profit_gain_usd']:+,.2f} net gain)."
+        ),
+    }
+
+
+def _format_advice_markdown(advice: dict) -> str:
+    """Render the fixed 5-field structured advice into a uniform, consistent Markdown brief."""
+    sw_bullets = "\n".join(f"- {b}" for b in advice["store_and_warehouse_actions"])
+    fac_bullets = "\n".join(f"- {b}" for b in advice["factory_actions"])
+    return (
+        f"**Recommendation:** {advice['headline_verdict']}\n\n"
+        f"**Traditional Risk (Mode A):** {advice['risk_alert']}\n\n"
+        f"**Stores & Warehouses (Purchasing):**\n{sw_bullets}\n\n"
+        f"**Factory (Production):**\n{fac_bullets}\n\n"
+        f"**Bottom-Line Financial Impact:** {advice['financial_tradeoff']}"
+    )
+
+
+def _validate_structured_advice(raw: dict | None) -> dict | None:
+    """Ensure Gemini returned all 5 required deterministic fields with clean types."""
+    if not isinstance(raw, dict):
+        return None
+    req_str = ["headline_verdict", "risk_alert", "financial_tradeoff"]
+    req_list = ["store_and_warehouse_actions", "factory_actions"]
+    if not all(isinstance(raw.get(k), str) and raw[k].strip() for k in req_str):
+        return None
+    if not all(isinstance(raw.get(k), list) and len(raw[k]) >= 1 for k in req_list):
+        return None
+    return {
+        "headline_verdict": raw["headline_verdict"].strip(),
+        "risk_alert": raw["risk_alert"].strip(),
+        "store_and_warehouse_actions": [str(x).strip() for x in raw["store_and_warehouse_actions"][:2]],
+        "factory_actions": [str(x).strip() for x in raw["factory_actions"][:2]],
+        "financial_tradeoff": raw["financial_tradeoff"].strip(),
+    }
 
 
 def run_coordinating_agent(
@@ -119,22 +190,26 @@ def run_coordinating_agent(
     sim_result: dict,
     use_llm_memo: bool = True,
 ) -> dict:
-    """Execute Agent 4 to produce the final coordinated Procurement & Production plan + memo."""
+    """Execute Agent 4 to produce the deterministic 5-field Procurement & Production advice."""
     action_plan = build_coordinated_action_plan(demand_brief, sim_result)
-    memo_source = "deterministic_template"
-    executive_memo = _build_deterministic_memo(demand_brief, sim_result, action_plan)
+    memo_source = "deterministic_structured"
+    structured_advice = _build_deterministic_advice(demand_brief, sim_result, action_plan)
 
     if use_llm_memo:
+        advisor_model = getattr(config, "ADVISOR_GEMINI_MODEL", "gemini-3.5-flash")
         user_prompt = build_coordinating_user_prompt(demand_brief, sim_result, action_plan)
-        llm_memo = call_gemini_text(
+        llm_raw = call_gemini_json(
             COORDINATING_SYSTEM_PROMPT,
             user_prompt,
-            model_override=config.ADVISOR_GEMINI_MODEL,
+            temperature=0.0,
+            model_override=advisor_model,
         )
-        if llm_memo:
-            executive_memo = llm_memo
-            memo_source = f"gemini_api ({config.ADVISOR_GEMINI_MODEL})"
+        validated = _validate_structured_advice(llm_raw)
+        if validated is not None:
+            structured_advice = validated
+            memo_source = f"gemini_structured ({advisor_model})"
 
+    executive_memo = _format_advice_markdown(structured_advice)
     logger.info(
         "Agent 4 complete | memo_source=%s | recommended='%s' (%s) | net_profit_gain=$%+.2f",
         memo_source,
@@ -150,9 +225,78 @@ def run_coordinating_agent(
         "procurement_adjustments": action_plan["procurement_adjustments"],
         "production_adjustments": action_plan["production_adjustments"],
         "tier_representatives": sim_result["tier_representatives"],
+        "structured_advice": structured_advice,
         "executive_memo": executive_memo,
         "memo_source": memo_source,
     }
+
+
+def run_surging_articles_batch(
+    demand_brief: dict,
+    feed_df: pd.DataFrame,
+    risk_df: pd.DataFrame,
+    sc_config: dict,
+    top_n: int = 8,
+) -> pd.DataFrame:
+    """Auto-run the Digital Twin on the top XGBoost-flagged surging articles inside the current scope."""
+    surge_df = demand_brief.get("surge_scan_df")
+    if surge_df is None or surge_df.empty:
+        return pd.DataFrame()
+
+    # Prioritize real ML-detected Demand Surges; if none, show top highest-lift articles
+    flagged = surge_df[surge_df["forecast_signal"] == "Demand Surge"].head(top_n)
+    if flagged.empty:
+        flagged = surge_df.head(min(top_n, 5))
+
+    base_scope = {k: v for k, v in demand_brief["scope"].items() if k != "item_id"}
+    shock_cfg = demand_brief["shock_cfg"]
+    rows = []
+
+    for _, art_row in flagged.iterrows():
+        art_scope = {**base_scope, "item_id": art_row["item_id"]}
+        try:
+            art_daily, art_meta = prepare_scope_demand_series(feed_df, risk_df, scope=art_scope)
+            art_brief = {
+                **demand_brief,
+                "scope": art_scope,
+                "scope_meta": art_meta,
+                "daily_demand_df": art_daily,
+            }
+            art_policies = generate_candidate_policies(art_brief, sc_config=sc_config)
+            art_sim = run_simulation_agent(
+                art_brief,
+                art_policies,
+                sc_config=sc_config,
+                enable_llm_fallback=False,
+                enable_llm_summary=False,
+            )
+            ma = art_sim["mode_a_kpis"]
+            mb = art_sim["best_mode_b_kpis"]
+            pol = art_sim["best_policy_config"]
+
+            action_note = (
+                f"Smooth orders + {pol['prebuild_days']:.1f}d buffer"
+                + (" + rush shipping" if pol["expedite_transport"] else "")
+                + (f" + {int(pol['transfer_share'] * 100)}% transfer" if pol["transfer_share"] > 0 else "")
+            )
+            rows.append(
+                {
+                    "Article": art_row["item_id"],
+                    "Department": art_row["dept_id"],
+                    "Forecast Signal": art_row["forecast_signal"],
+                    "Forecast Surge (%)": art_row["forecast_surge_pct"],
+                    "Demand Pattern": art_row["demand_pattern"],
+                    "Mode A Bullwhip": f"{ma['factory_bullwhip']:.2f}x",
+                    "Mode B Bullwhip": f"{mb['factory_bullwhip']:.2f}x",
+                    "Fill Rate (%)": mb["fill_rate_pct"],
+                    "Net Profit Gain ($)": mb["net_profit_gain_usd"],
+                    "Recommended Action": action_note,
+                }
+            )
+        except Exception as exc:
+            logger.warning("Skipping article %s in batch runner: %s", art_row["item_id"], exc)
+
+    return pd.DataFrame(rows)
 
 
 def run_control_tower(
@@ -199,12 +343,20 @@ def run_control_tower(
         sim_result,
         use_llm_memo=use_llm,
     )
+    surging_articles_table = run_surging_articles_batch(
+        demand_brief,
+        feed_df=feed_df,
+        risk_df=risk_df,
+        sc_config=sc_config,
+        top_n=8,
+    )
 
     return {
         "demand_brief": demand_brief,
         "candidate_policies": candidates,
         "simulation": sim_result,
         "coordination": coordination,
+        "surging_articles_table": surging_articles_table,
     }
 
 
