@@ -15,6 +15,7 @@ EDA_EXPORT_DIR = OUTPUTS_DIR / "eda_export"
 EDA_PLOTS_DIR = OUTPUTS_DIR / "eda_plots"
 MODELS_DIR = PROJECT_ROOT / "models"
 LOGS_DIR = PROJECT_ROOT / "logs"
+SUPPLY_CHAIN_CONFIG_PATH = PROJECT_ROOT / "supply_chain_config.json"
 
 # === Raw Kaggle M5 CSV Files ===
 RAW_SALES_FILE = RAW_DATA_DIR / "sales_train_evaluation.csv"

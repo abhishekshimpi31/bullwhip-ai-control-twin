@@ -1,0 +1,220 @@
+{
+  "metadata": {
+    "version": "1.0",
+    "description": "Asymmetric 4-tier Beer Game Digital Twin parameters grounded in real-world retail supply chain economics and Kaggle M5 categories.",
+    "tier_order_downstream_to_upstream": [
+      "retail_store",
+      "regional_warehouse",
+      "distributor",
+      "factory"
+    ]
+  },
+  "tiers": {
+    "retail_store": {
+      "label": "Retail Store",
+      "annual_holding_cost_pct": 0.30,
+      "shrinkage_annual_pct": 0.014,
+      "cogs_pct_of_retail_price": 0.68,
+      "base_lead_time_days": 4,
+      "shipment_cost_pct_of_price": 0.04,
+      "expedite_freight_multiplier": 2.2,
+      "expedite_lead_time_reduction_pct": 0.50,
+      "storage_capacity_days_of_cover": 12,
+      "overflow_holding_penalty_multiplier": 2.5,
+      "initial_days_of_cover": 3.5,
+      "order_review_cycle_days": 1,
+      "moq_days_of_demand": 1,
+      "backorder_allowed": false,
+      "lost_sale_goodwill_penalty_pct_of_price": 0.15,
+      "regular_capacity_multiplier": 999.0,
+      "overtime_capacity_multiplier": 999.0,
+      "overtime_cost_premium_pct": 0.0
+    },
+    "regional_warehouse": {
+      "label": "Regional Warehouse",
+      "annual_holding_cost_pct": 0.20,
+      "shrinkage_annual_pct": 0.005,
+      "cogs_pct_of_retail_price": 0.58,
+      "base_lead_time_days": 5,
+      "shipment_cost_pct_of_price": 0.025,
+      "expedite_freight_multiplier": 2.0,
+      "expedite_lead_time_reduction_pct": 0.45,
+      "storage_capacity_days_of_cover": 50,
+      "overflow_holding_penalty_multiplier": 1.8,
+      "initial_days_of_cover": 5.0,
+      "order_review_cycle_days": 2,
+      "moq_days_of_demand": 2,
+      "backorder_allowed": true,
+      "backorder_daily_penalty_pct_of_price": 0.005,
+      "regular_capacity_multiplier": 999.0,
+      "overtime_capacity_multiplier": 999.0,
+      "overtime_cost_premium_pct": 0.0
+    },
+    "distributor": {
+      "label": "Distributor / Wholesaler",
+      "annual_holding_cost_pct": 0.18,
+      "shrinkage_annual_pct": 0.004,
+      "cogs_pct_of_retail_price": 0.50,
+      "base_lead_time_days": 7,
+      "shipment_cost_pct_of_price": 0.02,
+      "expedite_freight_multiplier": 2.1,
+      "expedite_lead_time_reduction_pct": 0.40,
+      "storage_capacity_days_of_cover": 42,
+      "overflow_holding_penalty_multiplier": 1.8,
+      "initial_days_of_cover": 6.0,
+      "order_review_cycle_days": 3,
+      "moq_days_of_demand": 3,
+      "backorder_allowed": true,
+      "backorder_daily_penalty_pct_of_price": 0.004,
+      "regular_capacity_multiplier": 999.0,
+      "overtime_capacity_multiplier": 999.0,
+      "overtime_cost_premium_pct": 0.0
+    },
+    "factory": {
+      "label": "Manufacturer / Factory",
+      "annual_holding_cost_pct": 0.18,
+      "shrinkage_annual_pct": 0.003,
+      "cogs_pct_of_retail_price": 0.42,
+      "base_lead_time_days": 10,
+      "shipment_cost_pct_of_price": 0.015,
+      "expedite_freight_multiplier": 1.9,
+      "expedite_lead_time_reduction_pct": 0.35,
+      "storage_capacity_days_of_cover": 35,
+      "overflow_holding_penalty_multiplier": 1.7,
+      "initial_days_of_cover": 6.5,
+      "order_review_cycle_days": 4,
+      "moq_days_of_demand": 4,
+      "backorder_allowed": true,
+      "backorder_daily_penalty_pct_of_price": 0.003,
+      "regular_capacity_multiplier": 1.15,
+      "overtime_capacity_multiplier": 1.45,
+      "overtime_cost_premium_pct": 0.35,
+      "idle_capacity_penalty_pct_of_cogs": 0.08
+    }
+  },
+  "categories": {
+    "FOODS": {
+      "shelf_life_days": 14,
+      "excess_daily_spoilage_rate": 0.04,
+      "perishable": true
+    },
+    "HOUSEHOLD": {
+      "shelf_life_days": 90,
+      "excess_daily_spoilage_rate": 0.002,
+      "perishable": false
+    },
+    "HOBBIES": {
+      "shelf_life_days": 60,
+      "excess_daily_spoilage_rate": 0.005,
+      "perishable": false
+    }
+  },
+  "mode_a_siloed_behavior": {
+    "order_ema_alpha": 0.35,
+    "panic_safety_stock_multiplier": 1.5,
+    "shortage_gaming_inflation_factor": 0.15,
+    "order_batching_enabled": true,
+    "inventory_adjustment_gain": 0.55
+  },
+  "mode_b_default_policy": {
+    "policy_name": "Balanced_AI_Coordinated",
+    "smoothing_alpha": 0.20,
+    "service_level_z": 1.65,
+    "prebuild_days": 2.5,
+    "transfer_share": 0.15,
+    "transfer_cost_pct_of_price": 0.03,
+    "expedite_transport": false,
+    "allow_overtime": true,
+    "order_batching_enabled": false
+  },
+  "decision_priorities": {
+    "tier_1_ideal": {
+      "label": "Tier 1 — Ideal Win (Suppress Bullwhip + Zero/Near-Zero Lost Sales)",
+      "max_factory_bullwhip_ratio": 1.5,
+      "min_fill_rate_pct": 98.0
+    },
+    "tier_2_stability_first": {
+      "label": "Tier 2 — Stability-First (Suppress Bullwhip, Controlled Lost Sales Trade-Off)",
+      "max_factory_bullwhip_ratio": 1.5,
+      "min_fill_rate_pct": 90.0
+    },
+    "tier_3_revenue_first": {
+      "label": "Tier 3 — Demand/Revenue-First (Avoid Lost Sales, Controlled Bullwhip & Margin Trade-Off)",
+      "max_factory_bullwhip_ratio": 2.2,
+      "min_fill_rate_pct": 98.0
+    }
+  },
+  "external_shock_presets": {
+    "organic_baseline": {
+      "label": "Organic M5 Demand (No Synthetic Shock)",
+      "demand_multiplier": 1.0,
+      "shock_start_day": 15,
+      "shock_duration_days": 0,
+      "tier_lead_time_delays": {},
+      "transport_capacity_ratio": 1.0,
+      "freight_cost_multiplier": 1.0,
+      "tariff_cogs_increase_pct": 0.0
+    },
+    "demand_surge_30pct": {
+      "label": "Sudden +30% Demand Surge (14 Days)",
+      "demand_multiplier": 1.30,
+      "shock_start_day": 15,
+      "shock_duration_days": 14,
+      "tier_lead_time_delays": {},
+      "transport_capacity_ratio": 1.0,
+      "freight_cost_multiplier": 1.0,
+      "tariff_cogs_increase_pct": 0.0
+    },
+    "severe_weather_last_mile": {
+      "label": "Severe Weather Warning (+3d Last-Mile Delay + 15% Pre-Storm Demand)",
+      "demand_multiplier": 1.15,
+      "shock_start_day": 15,
+      "shock_duration_days": 7,
+      "tier_lead_time_delays": {
+        "retail_store": 3
+      },
+      "transport_capacity_ratio": 0.80,
+      "freight_cost_multiplier": 1.25,
+      "tariff_cogs_increase_pct": 0.0
+    },
+    "transport_shortage": {
+      "label": "Freight & Driver Shortage (70% Truck Capacity + 4d Delay)",
+      "demand_multiplier": 1.0,
+      "shock_start_day": 15,
+      "shock_duration_days": 14,
+      "tier_lead_time_delays": {
+        "retail_store": 2,
+        "regional_warehouse": 4
+      },
+      "transport_capacity_ratio": 0.70,
+      "freight_cost_multiplier": 1.40,
+      "tariff_cogs_increase_pct": 0.0
+    },
+    "trade_tariff_and_factory_delay": {
+      "label": "Trade Guideline / Tariff Change (+10d Factory Delay + 8% Tariff)",
+      "demand_multiplier": 1.0,
+      "shock_start_day": 15,
+      "shock_duration_days": 21,
+      "tier_lead_time_delays": {
+        "distributor": 5,
+        "factory": 10
+      },
+      "transport_capacity_ratio": 0.90,
+      "freight_cost_multiplier": 1.15,
+      "tariff_cogs_increase_pct": 0.08
+    },
+    "combined_crisis": {
+      "label": "Combined Crisis (+30% Demand 14d + 10d Factory Delay)",
+      "demand_multiplier": 1.30,
+      "shock_start_day": 15,
+      "shock_duration_days": 14,
+      "tier_lead_time_delays": {
+        "distributor": 4,
+        "factory": 10
+      },
+      "transport_capacity_ratio": 0.85,
+      "freight_cost_multiplier": 1.20,
+      "tariff_cogs_increase_pct": 0.0
+    }
+  }
+}

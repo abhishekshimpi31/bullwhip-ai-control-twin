@@ -66,5 +66,6 @@ pip install -r requirements.txt
 - [x] Phase 1: `src/demand_forecasting/eda/eda.py` — Completed 14 EDA analyses (16 tables in `outputs/eda_csv/` & `outputs/eda_export/` + 16 `.png` plots in `outputs/eda_plots/`)
 - [x] Phase 1: `src/demand_forecasting/feature_engineering/features.py` — Chronological Train/Val/Test split + leakage-free Train features (`2,122,022` rows × `52` cols, including `event_name`, `event_in_10_days`, trend/residuals, lags, and Train-fitted `StringIndexer`)
 - [x] Phase 1: `src/demand_forecasting/model_training/train_model.py` & `evaluate_model.py` — Trained CUDA `XGB_Lean_Model` (**32.15%** store-SKU Weekly WMAPE vs `36.72%` trend, **13.76%** Network Weekly WMAPE, **-1.99%** Forecast Bias) & exported 56-day `digital_twin_demand_feed.parquet` + `sku_risk_profile.parquet` for Phase 2
-- [ ] Phase 2: 4-Tier Digital Twin, `src/agents/`, and `src/prompts/`
+- [x] Phase 2: `supply_chain_config.json` & `src/digital_twin.py` — Built 4-tier asymmetric Beer Game Digital Twin with full P&L, Bullwhip Ratios, spoilage, overtime, transfers, and 3-tier priority classification (verified Mode A vs. Mode B across 3 scenarios)
+- [ ] Phase 2: `src/agents/` & `src/prompts/` — 4-Agent closed-loop negotiation & fallback system
 - [ ] Phase 3: Streamlit Dashboard (`app.py`)
