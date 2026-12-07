@@ -17,7 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.agents.llm_client import call_gemini_json
+from src.agents.llm_client import call_gemini_json, traceable_op
 from src.digital_twin import load_supply_chain_config
 from src.logger import get_logger
 from src.prompts.inventory_planning_prompt import (
@@ -46,6 +46,7 @@ def _sanitize_policy(raw: dict, default_policy: dict, dominant_cat: str) -> dict
     }
 
 
+@traceable_op(name="Agent 2: Generate Candidate Policies", run_type="chain")
 def generate_candidate_policies(
     demand_brief: dict,
     sc_config: dict | None = None,
@@ -154,6 +155,7 @@ def generate_candidate_policies(
     return policies
 
 
+@traceable_op(name="Agent 2: Fallback Policy Synthesis", run_type="chain")
 def propose_fallback_policies(
     demand_brief: dict,
     previous_kpis: list[dict],

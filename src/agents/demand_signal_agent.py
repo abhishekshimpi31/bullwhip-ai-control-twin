@@ -23,7 +23,8 @@ if str(PROJECT_ROOT) not in sys.path:
 import pandas as pd
 
 import config
-from src.agents.llm_client import call_gemini_json
+from src.agents.guardrails import validate_user_input
+from src.agents.llm_client import call_llm_json, traceable_op
 from src.demand_forecasting.model_training.drift_monitor import scan_forecast_surges
 from src.digital_twin import (
     load_supply_chain_config,
@@ -169,6 +170,7 @@ def _deterministic_parse_query(user_query: str) -> dict:
     }
 
 
+@traceable_op(name="Agent 1: Demand & Signal", run_type="chain")
 def run_demand_signal_agent(
     mode: str = "dashboard",
     scope: dict | None = None,
@@ -178,8 +180,11 @@ def run_demand_signal_agent(
     feed_df: pd.DataFrame | None = None,
     risk_df: pd.DataFrame | None = None,
     sc_config: dict | None = None,
+    llm_model: str | None = None,
+    response_language: str = "en",
+    horizon_days: int = 56,
 ) -> dict:
-    """Execute Agent 1 in either 'dashboard' (structured) or 'chatbot' (natural language) mode."""
+    """Execute Agent 1 in either 'dashboard' (structured) or 'chatbot' (multilingual EN/DE) mode."""
     sc_config = sc_config or load_supply_chain_config()
     if feed_df is None or risk_df is None:
         feed_df, risk_df = load_twin_inputs()
@@ -189,19 +194,42 @@ def run_demand_signal_agent(
     sensitivity_range: list[int] = []
     clarification_note = ""
     signal_summary = ""
+    detected_lang = response_language if response_language in {"en", "de"} else "en"
 
     if mode == "chatbot" and user_query:
         logger.info("Agent 1 running in CHATBOT mode on query: %s", user_query)
+        guard = validate_user_input(user_query)
+        if not guard["allowed"]:
+            return {
+                "agent": "Demand & Signal Agent",
+                "input_mode": mode,
+                "parser_source": "guardrail_blocked",
+                "guardrail_blocked": True,
+                "guardrail_category": guard["category"],
+                "guardrail_reason": guard["reason"],
+                "response_language": detected_lang,
+            }
+        user_query = guard["sanitized_query"]
         presets = list(sc_config["external_shock_presets"].keys())
         user_prompt = build_demand_signal_user_prompt(
             user_query=user_query,
             default_start_day=config.DEFAULT_SHOCK_START_DAY,
             available_presets=presets,
         )
-        llm_parsed = call_gemini_json(DEMAND_SIGNAL_SYSTEM_PROMPT, user_prompt)
+        parser_model = (
+            "gpt-4.1-mini"
+            if (llm_model and llm_model.startswith("gpt-"))
+            else (llm_model or getattr(config, "DEFAULT_PARSER_MODEL", "gpt-4.1-mini"))
+        )
+        llm_parsed, used_model = call_llm_json(
+            DEMAND_SIGNAL_SYSTEM_PROMPT,
+            user_prompt,
+            temperature=0.0,
+            model_override=parser_model,
+        )
         if llm_parsed is not None:
             parsed = llm_parsed
-            parser_source = "gemini_api"
+            parser_source = f"llm ({used_model})"
         else:
             parsed = _deterministic_parse_query(user_query)
             parser_source = "deterministic_regex_fallback"
@@ -212,6 +240,10 @@ def run_demand_signal_agent(
         sensitivity_range = [int(x) for x in parsed.get("sensitivity_delay_range", []) if isinstance(x, (int, float))]
         clarification_note = str(parsed.get("clarification_note", ""))
         signal_summary = str(parsed.get("signal_summary", ""))
+        if parsed.get("response_language") in {"en", "de"}:
+            detected_lang = parsed["response_language"]
+        elif any(w in user_query.lower() for w in ["nachfrage", "werk", "liefer", "schnee", "filiale", "artikel", "was passiert"]):
+            detected_lang = "de"
     else:
         logger.info("Agent 1 running in DASHBOARD mode (scope=%s, preset=%s)", scope, preset_key)
         final_scope = _sanitize_scope(scope)
@@ -223,7 +255,9 @@ def run_demand_signal_agent(
             final_shock = _sanitize_shock_cfg(sc_config["external_shock_presets"]["organic_baseline"])
         signal_summary = f"Dashboard scenario '{final_shock['label']}' configured for scope={final_scope or 'ALL_NETWORK'}."
 
-    daily_df, scope_meta = prepare_scope_demand_series(feed_df, risk_df, scope=final_scope)
+    daily_df, scope_meta = prepare_scope_demand_series(
+        feed_df, risk_df, scope=final_scope, horizon_days=horizon_days
+    )
     surge_scan_df = scan_forecast_surges(feed_df, risk_df, scope=final_scope)
     surging_count = int((surge_scan_df["forecast_signal"] == "Demand Surge").sum()) if not surge_scan_df.empty else 0
 
@@ -246,6 +280,8 @@ def run_demand_signal_agent(
         "agent": "Demand & Signal Agent",
         "input_mode": mode,
         "parser_source": parser_source,
+        "guardrail_blocked": False,
+        "response_language": detected_lang,
         "scope": final_scope,
         "scope_meta": scope_meta,
         "shock_cfg": final_shock,

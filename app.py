@@ -25,7 +25,7 @@ import streamlit as st
 
 import config
 from src.agents.coordinating_agent import run_control_tower
-from src.agents.llm_client import get_model_name, is_llm_available
+from src.agents.llm_client import get_provider_status, is_llm_available
 from src.demand_forecasting.model_training.drift_monitor import (
     compute_article_reality_scorecard,
     compute_feature_drift_summary,
@@ -98,7 +98,7 @@ def _build_bullwhip_wave_chart(trace_a: pd.DataFrame, trace_b: pd.DataFrame, bes
         )
     )
     fig.update_layout(
-        title="Bullwhip Effect Wave — POS Demand vs. Factory Orders (56-Day M5 Horizon)",
+        title=f"Bullwhip Effect Wave — POS Demand vs. Factory Orders ({len(trace_a)}-Day Beer Game Horizon)",
         xaxis_title="Date",
         yaxis_title="Daily Units",
         hovermode="x unified",
@@ -232,19 +232,38 @@ with mode_col:
 # === Sidebar Configuration (Always Visible & Interactive) ===
 with st.sidebar:
     st.header(":material/tune: Scenario & network controls")
-    if llm_ready:
-        st.success(
-            f"Gemini Advisor ready (`{getattr(config, 'ADVISOR_GEMINI_MODEL', 'gemini-3.5-flash')}`)",
-            icon=":material/check_circle:",
-        )
-    else:
-        st.info("Running in deterministic offline mode (set `GEMINI_API_KEY` in `.env` for LLM).", icon=":material/info:")
-
-    use_llm = st.toggle(
-        "Enable AI Advisor brief & fallback",
-        value=llm_ready,
-        help="Turns on Google Gemini (gemini-2.5-pro with Flash fallback) to write plain-English recommendations and propose backup plans if initial policies struggle. Turn OFF for instant offline mode.",
+    providers = get_provider_status()
+    model_options = getattr(
+        config,
+        "LLM_MODEL_OPTIONS",
+        {
+            "gpt-4.1": "OpenAI · gpt-4.1 (Recommended — Best EN/DE)",
+            "gpt-4.1-mini": "OpenAI · gpt-4.1-mini (Fast & Low Cost)",
+            "gpt-4o": "OpenAI · gpt-4o",
+            "gemini-3.5-flash": "Google · gemini-3.5-flash (Backup)",
+            "offline": "Offline · Deterministic Only (No API)",
+        },
     )
+    model_keys = list(model_options.keys())
+    default_model_idx = 0 if providers.get("openai") else (model_keys.index("gemini-3.5-flash") if providers.get("gemini") and "gemini-3.5-flash" in model_keys else len(model_keys) - 1)
+    selected_llm_model = st.selectbox(
+        "AI Advisor model",
+        options=model_keys,
+        index=default_model_idx,
+        format_func=lambda k: model_options[k],
+        help="Switch AI models live during your demo! OpenAI gpt-4.1 is recommended for crisp English & German executive briefs; Google Gemini and Offline mode act as instant backups.",
+    )
+    use_llm = selected_llm_model != "offline"
+
+    status_bits = []
+    if providers.get("openai"):
+        status_bits.append("OpenAI Ready")
+    if providers.get("gemini"):
+        status_bits.append("Gemini Backup Ready")
+    if status_bits:
+        st.success(" · ".join(status_bits), icon=":material/check_circle:")
+    else:
+        st.info("Offline deterministic mode (add OPENAI_API_KEY or GEMINI_API_KEY in .env).", icon=":material/info:")
 
     st.divider()
     st.subheader("1. Supply chain scope")
@@ -312,6 +331,14 @@ with st.sidebar:
 
     st.divider()
     st.subheader("2. External disruption scenario")
+    sim_horizon_days = st.slider(
+        "Simulation horizon (days)",
+        min_value=28,
+        max_value=56,
+        value=56,
+        step=7,
+        help="Length of the 4-Tier Beer Game Digital Twin simulation (default 56 days = 8 weeks). Longer horizons let you see the full upstream Bullwhip wave and post-shock recovery.",
+    )
     presets = sc_config["external_shock_presets"]
     preset_keys = list(presets.keys())
     preset_labels = {k: presets[k]["label"] for k in preset_keys}
@@ -667,30 +694,32 @@ if input_mode == "AI Control Tower chatbot":
             "Agent 1 extracts explicit parameters and runs the exact same 4-tier Digital Twin."
         )
         ex_cols = st.columns(3)
-        ex1 = ex_cols[0].button("Article FOODS_3_664 @ CA_3 (+30% 14d)", width="stretch")
-        ex2 = ex_cols[1].button("Heavy snow in Wisconsin (WI) for FOODS", width="stretch")
-        ex3 = ex_cols[2].button("HOUSEHOLD @ TX: 2-week factory delay", width="stretch")
+        ex1 = ex_cols[0].button("EN: FOODS_3_664 @ CA_3 (+30% 14d)", width="stretch")
+        ex2 = ex_cols[1].button("DE: +30% Nachfrage & 10d Werk-Verzögerung", width="stretch")
+        ex3 = ex_cols[2].button("EN: Heavy snow in Wisconsin (WI)", width="stretch")
 
-        chat_prompt = st.chat_input("e.g., Check article FOODS_3_664 in store CA_3 with a 30% demand jump for 14 days and 10 day factory delay")
+        chat_prompt = st.chat_input("Ask in English or German — e.g., Was passiert bei +30% Nachfrage für FOODS_3 in CA_3 und 10 Tagen Lieferverzögerung?")
 
         active_query = None
         if ex1:
             active_query = "What happens if demand for article FOODS_3_664 in store CA_3 jumps 30% for the next 14 days while our factory has a 10 day delivery delay?"
         elif ex2:
-            active_query = "Heavy snow warning in Wisconsin for FOODS next week — how should we protect fill rate and suppress Bullwhip?"
+            active_query = "Was passiert, wenn die Nachfrage für FOODS_3 in der Filiale CA_3 für die nächsten 14 Tage um 30% steigt und unser Werk 10 Tage Lieferverzögerung hat?"
         elif ex3:
-            active_query = "What if our factory has a 2 week delivery delay for HOUSEHOLD in Texas while demand stays normal?"
+            active_query = "Heavy snow warning in Wisconsin for FOODS next week — how should we protect fill rate and suppress Bullwhip?"
         elif chat_prompt:
             active_query = chat_prompt
 
         if active_query:
             st.session_state["last_chat_query"] = active_query
-            with st.spinner("Running 4-Agent Control Tower (Demand -> Inventory -> Digital Twin -> Coordinator)..."):
+            with st.spinner(f"Running 4-Agent Control Tower ({selected_llm_model})..."):
                 st.session_state["ct_result"] = run_control_tower(
                     mode="chatbot",
                     user_query=active_query,
                     custom_policy=custom_policy_cfg,
                     use_llm=use_llm,
+                    llm_model=selected_llm_model,
+                    horizon_days=sim_horizon_days,
                     feed_df=feed_df,
                     risk_df=risk_df,
                     sc_config=sc_config,
@@ -701,7 +730,7 @@ if input_mode == "AI Control Tower chatbot":
 
 else:
     if run_dash_btn or st.session_state["ct_result"] is None:
-        with st.spinner("Running 4-Agent Control Tower on 56-day M5 Digital Twin..."):
+        with st.spinner(f"Running 4-Agent Control Tower ({selected_llm_model})..."):
             st.session_state["ct_result"] = run_control_tower(
                 mode="dashboard",
                 scope=selected_scope,
@@ -709,6 +738,8 @@ else:
                 shock_cfg=custom_shock_cfg,
                 custom_policy=custom_policy_cfg,
                 use_llm=use_llm,
+                llm_model=selected_llm_model,
+                horizon_days=sim_horizon_days,
                 feed_df=feed_df,
                 risk_df=risk_df,
                 sc_config=sc_config,
@@ -737,17 +768,18 @@ tab_exec, tab_pnl, tab_twin, tab_forecast = st.tabs(
     [
         ":material/dashboard: Executive Control Tower",
         ":material/compare_arrows: P&L & Policy Trade-Offs",
-        ":material/inventory_2: 4-Tier Digital Twin Deep Dive",
+        ":material/inventory_2: 4-Tier Beer Game Digital Twin",
         ":material/insights: Phase 1 Forecasting & SKU Risk",
     ]
 )
 
 with tab_exec:
     # Context strip
+    active_days = int(brief["scope_meta"].get("num_days", 56))
     scope_label = ", ".join(f"{k}={v}" for k, v in brief["scope"].items()) if brief["scope"] else "Full 140-SKU Network"
     st.markdown(
         f"**Active Scenario:** `{brief['shock_cfg']['label']}` · **Scope:** `{scope_label}` "
-        f"(`{brief['scope_meta']['num_series']}` series, 56 days) · "
+        f"(`{brief['scope_meta']['num_series']}` series, `{active_days}` days) · "
         f"**Winning Tier:** `{mb['decision_tier']}` · "
         f"**Parser:** `{brief['parser_source']}` · **Memo:** `{coord['memo_source']}`"
     )
@@ -777,7 +809,7 @@ with tab_exec:
         help="Sales dollars protected by preventing store stockouts compared to Traditional Siloed Mode A.",
     )
     k4.metric(
-        "Net Profit (56d)",
+        f"Net Profit ({active_days}d)",
         f"${mb['net_profit_usd']:,.2f}",
         f"${mb['net_profit_gain_usd']:+,.2f} vs Mode A",
         border=True,
@@ -880,6 +912,10 @@ with tab_pnl:
         st.dataframe(sweep_df, width="stretch", hide_index=True)
 
 with tab_twin:
+    st.caption(
+        "Powered by our upgraded **4-Tier Asymmetric Beer Game Simulation** (`src/digital_twin.py` + `supply_chain_config.json`): "
+        "orders flow upstream (**Retail Store → Regional Warehouse → Distributor → Factory**) while shipments flow downstream with real lead-time delays, storage limits, spoilage, and overtime."
+    )
     st.plotly_chart(_build_bullwhip_ladder_chart(ma, mb), width="stretch")
 
     tier_labels = {t: sc_config["tiers"][t]["label"] for t in TIER_ORDER}

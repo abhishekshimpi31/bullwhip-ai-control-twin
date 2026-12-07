@@ -53,6 +53,7 @@ def prepare_scope_demand_series(
     feed_df: pd.DataFrame,
     risk_df: pd.DataFrame,
     scope: dict | None = None,
+    horizon_days: int = 56,
 ) -> tuple[pd.DataFrame, dict]:
     """Filter feed & risk profile to a scope (cat/dept/store/state/item) and aggregate daily."""
     sub_feed = feed_df.copy()
@@ -84,6 +85,8 @@ def prepare_scope_demand_series(
         .sort_values("date")
         .reset_index(drop=True)
     )
+    if horizon_days and 14 <= int(horizon_days) < len(daily):
+        daily = daily.tail(int(horizon_days)).reset_index(drop=True)
     daily["day_idx"] = np.arange(1, len(daily) + 1)
     daily["unit_price"] = np.where(
         daily["actual_demand"] > 0,

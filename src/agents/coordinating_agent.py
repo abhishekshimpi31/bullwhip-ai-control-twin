@@ -23,7 +23,7 @@ import pandas as pd
 import config
 from src.agents.demand_signal_agent import run_demand_signal_agent
 from src.agents.inventory_planning_agent import generate_candidate_policies
-from src.agents.llm_client import call_gemini_json
+from src.agents.llm_client import call_llm_json, traceable_op
 from src.agents.simulation_agent import run_simulation_agent
 from src.digital_twin import (
     load_supply_chain_config,
@@ -153,10 +153,18 @@ def _build_deterministic_advice(demand_brief: dict, sim_result: dict, action_pla
     }
 
 
-def _format_advice_markdown(advice: dict) -> str:
-    """Render the fixed 5-field structured advice into a uniform, consistent Markdown brief."""
+def _format_advice_markdown(advice: dict, lang: str = "en") -> str:
+    """Render the fixed 5-field structured advice into a uniform Markdown brief (EN or DE)."""
     sw_bullets = "\n".join(f"- {b}" for b in advice["store_and_warehouse_actions"])
     fac_bullets = "\n".join(f"- {b}" for b in advice["factory_actions"])
+    if lang == "de":
+        return (
+            f"**Empfehlung:** {advice['headline_verdict']}\n\n"
+            f"**Risiko bei traditioneller Bestellung (Modus A):** {advice['risk_alert']}\n\n"
+            f"**Filialen & Lager (Einkauf):**\n{sw_bullets}\n\n"
+            f"**Werk (Produktion):**\n{fac_bullets}\n\n"
+            f"**Finanzielles Ergebnis (Umsatz, Kosten & Gewinn):** {advice['financial_tradeoff']}"
+        )
     return (
         f"**Recommendation:** {advice['headline_verdict']}\n\n"
         f"**Traditional Risk (Mode A):** {advice['risk_alert']}\n\n"
@@ -185,20 +193,23 @@ def _validate_structured_advice(raw: dict | None) -> dict | None:
     }
 
 
+@traceable_op(name="Agent 4: Coordinating Executive Advisor", run_type="chain")
 def run_coordinating_agent(
     demand_brief: dict,
     sim_result: dict,
     use_llm_memo: bool = True,
+    llm_model: str | None = None,
 ) -> dict:
     """Execute Agent 4 to produce the deterministic 5-field Procurement & Production advice."""
     action_plan = build_coordinated_action_plan(demand_brief, sim_result)
+    lang = demand_brief.get("response_language", "en")
     memo_source = "deterministic_structured"
     structured_advice = _build_deterministic_advice(demand_brief, sim_result, action_plan)
 
-    if use_llm_memo:
-        advisor_model = getattr(config, "ADVISOR_GEMINI_MODEL", "gemini-3.5-flash")
+    if use_llm_memo and llm_model != "offline":
+        advisor_model = llm_model or getattr(config, "DEFAULT_LLM_MODEL", "gpt-4.1")
         user_prompt = build_coordinating_user_prompt(demand_brief, sim_result, action_plan)
-        llm_raw = call_gemini_json(
+        llm_raw, used_model = call_llm_json(
             COORDINATING_SYSTEM_PROMPT,
             user_prompt,
             temperature=0.0,
@@ -207,9 +218,9 @@ def run_coordinating_agent(
         validated = _validate_structured_advice(llm_raw)
         if validated is not None:
             structured_advice = validated
-            memo_source = f"gemini_structured ({advisor_model})"
+            memo_source = f"llm_structured ({used_model})"
 
-    executive_memo = _format_advice_markdown(structured_advice)
+    executive_memo = _format_advice_markdown(structured_advice, lang=lang)
     logger.info(
         "Agent 4 complete | memo_source=%s | recommended='%s' (%s) | net_profit_gain=$%+.2f",
         memo_source,
@@ -255,7 +266,12 @@ def run_surging_articles_batch(
     for _, art_row in flagged.iterrows():
         art_scope = {**base_scope, "item_id": art_row["item_id"]}
         try:
-            art_daily, art_meta = prepare_scope_demand_series(feed_df, risk_df, scope=art_scope)
+            art_daily, art_meta = prepare_scope_demand_series(
+                feed_df,
+                risk_df,
+                scope=art_scope,
+                horizon_days=int(demand_brief["scope_meta"].get("num_days", 56)),
+            )
             art_brief = {
                 **demand_brief,
                 "scope": art_scope,
@@ -299,6 +315,7 @@ def run_surging_articles_batch(
     return pd.DataFrame(rows)
 
 
+@traceable_op(name="Bullwhip AI Control Tower", run_type="chain")
 def run_control_tower(
     mode: str = "dashboard",
     scope: dict | None = None,
@@ -307,14 +324,19 @@ def run_control_tower(
     user_query: str | None = None,
     custom_policy: dict | None = None,
     use_llm: bool = True,
+    llm_model: str | None = None,
+    response_language: str = "en",
+    horizon_days: int = 56,
     feed_df: pd.DataFrame | None = None,
     risk_df: pd.DataFrame | None = None,
     sc_config: dict | None = None,
 ) -> dict:
-    """Run the full 4-Agent AI Control Tower end-to-end (Dashboard OR Chatbot mode)."""
+    """Run the full 4-Agent AI Control Tower end-to-end (Dashboard OR Multilingual Chatbot)."""
     sc_config = sc_config or load_supply_chain_config()
     if feed_df is None or risk_df is None:
         feed_df, risk_df = load_twin_inputs()
+
+    effective_use_llm = bool(use_llm and llm_model != "offline")
 
     demand_brief = run_demand_signal_agent(
         mode=mode,
@@ -325,7 +347,26 @@ def run_control_tower(
         feed_df=feed_df,
         risk_df=risk_df,
         sc_config=sc_config,
+        llm_model=llm_model,
+        response_language=response_language,
+        horizon_days=horizon_days,
     )
+    if demand_brief.get("guardrail_blocked"):
+        logger.warning(
+            "Control Tower halted by guardrail (%s): %s",
+            demand_brief.get("guardrail_category"),
+            demand_brief.get("guardrail_reason"),
+        )
+        return {
+            "guardrail_blocked": True,
+            "guardrail_category": demand_brief.get("guardrail_category"),
+            "guardrail_reason": demand_brief.get("guardrail_reason"),
+            "demand_brief": demand_brief,
+            "candidate_policies": [],
+            "simulation": None,
+            "coordination": None,
+            "surging_articles_table": pd.DataFrame(),
+        }
     candidates = generate_candidate_policies(
         demand_brief,
         sc_config=sc_config,
@@ -335,13 +376,14 @@ def run_control_tower(
         demand_brief,
         candidates,
         sc_config=sc_config,
-        enable_llm_fallback=use_llm,
+        enable_llm_fallback=effective_use_llm,
         enable_llm_summary=False,
     )
     coordination = run_coordinating_agent(
         demand_brief,
         sim_result,
-        use_llm_memo=use_llm,
+        use_llm_memo=effective_use_llm,
+        llm_model=llm_model,
     )
     surging_articles_table = run_surging_articles_batch(
         demand_brief,

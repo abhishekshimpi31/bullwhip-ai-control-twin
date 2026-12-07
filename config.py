@@ -176,10 +176,21 @@ EXPECTED_M5_DTYPES: dict[str, str] = {
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
-# === Google AI Studio (Gemini) Settings ===
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
+# === Multi-Provider LLM Settings (OpenAI Primary + Google Gemini Backup) ===
+DEFAULT_LLM_MODEL = "gpt-4.1"
+DEFAULT_PARSER_MODEL = "gpt-4.1-mini"
 ADVISOR_GEMINI_MODEL = "gemini-3.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 GEMINI_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+LLM_MODEL_OPTIONS: dict[str, str] = {
+    "gpt-4.1": "OpenAI · gpt-4.1 (Recommended — Best EN/DE)",
+    "gpt-4.1-mini": "OpenAI · gpt-4.1-mini (Fast & Low Cost)",
+    "gpt-4o": "OpenAI · gpt-4o",
+    "gemini-3.5-flash": "Google · gemini-3.5-flash (Backup)",
+    "gemini-3.5-flash-lite": "Google · gemini-3.5-flash-lite (Backup)",
+    "offline": "Offline · Deterministic Only (No API)",
+}
+LLM_TIMEOUT_SEC = 20.0
 GEMINI_TIMEOUT_MS = 15000
 GEMINI_TEMPERATURE = 0.15
 DEFAULT_SHOCK_START_DAY = 15

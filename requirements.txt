@@ -18,6 +18,8 @@ plotly
 # Interactive Dashboard (Phase 3)
 streamlit
 
-# Multi-Agent LLM Integration (Phase 2 — Google AI Studio)
+# Multi-Agent LLM Integration & Observability (Phase 2)
+openai
 google-genai
+langsmith
 python-dotenv

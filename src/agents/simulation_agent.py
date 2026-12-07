@@ -23,7 +23,7 @@ if str(PROJECT_ROOT) not in sys.path:
 import pandas as pd
 
 from src.agents.inventory_planning_agent import propose_fallback_policies
-from src.agents.llm_client import call_gemini_text
+from src.agents.llm_client import call_gemini_text, traceable_op
 from src.digital_twin import load_supply_chain_config, simulate_supply_chain
 from src.logger import get_logger
 from src.prompts.simulation_prompt import (
@@ -110,6 +110,7 @@ def _run_sensitivity_sweep(
     return sweep_rows
 
 
+@traceable_op(name="Agent 3: 4-Tier Beer Game Simulation", run_type="tool")
 def run_simulation_agent(
     demand_brief: dict,
     candidate_policies: list[dict],

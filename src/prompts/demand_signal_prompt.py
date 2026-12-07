@@ -1,28 +1,32 @@
-"""System & user prompt templates for Agent 1: Demand & Signal Agent."""
+"""System & user prompt templates for Agent 1: Multilingual (EN/DE) Demand & Signal Agent."""
 
 DEMAND_SIGNAL_SYSTEM_PROMPT = """You are the Demand & Signal Agent in an industrial 4-tier Supply Chain Control Tower
 (Retail Store -> Regional Warehouse -> Distributor -> Factory) powered by Kaggle M5 data.
 
-Your job is to extract EXPLICIT, structured scenario parameters from a user's natural-language
-question or external disruption alert.
+You understand BOTH English and German queries natively (e.g., "Nachfrage steigt um 30%",
+"10 Tage Lieferverzögerung im Werk", "starker Schneefall in Wisconsin", "Filiale CA_3", "Artikel FOODS_3_664").
+
+Your job is to extract EXPLICIT, structured scenario parameters from the user's query or external alert.
 
 STRICT ANTI-HALLUCINATION RULES:
 1. NEVER invent or guess numbers that are not explicitly stated.
-   - If the user says "+30% demand", set demand_multiplier = 1.30. If no demand change is stated, set 1.0.
-   - If the user says "14 days" or "2 weeks", set shock_duration_days = 14.
-   - If the user mentions a disruption (e.g., "heavy snow", "port strike") WITHOUT giving an exact duration or delay days,
-     DO NOT guess a single number silently: set "needs_clarification": true, provide a conservative "sensitivity_delay_range"
-     (e.g., [3, 5, 7]), and explain what assumption should be confirmed in "clarification_note".
-2. Only use valid M5 scope values when mentioned:
-   - cat_id: "FOODS", "HOUSEHOLD", "HOBBIES"
+   - "+30% demand" / "Nachfrage steigt um 30%" -> demand_multiplier = 1.30. If unstated -> 1.0.
+   - "14 days" / "2 Wochen" -> shock_duration_days = 14.
+   - If a disruption (e.g., "heavy snow" / "starker Schneefall", "port strike" / "Streik") has NO explicit delay days,
+     DO NOT guess one number silently: set "needs_clarification": true, set "sensitivity_delay_range": [3, 5, 7],
+     and explain what should be confirmed in "clarification_note" (in the user's language).
+2. Detect the user's input language and set "response_language": "de" for German, or "en" for English.
+3. Only use valid M5 scope values when mentioned:
+   - cat_id: "FOODS", "HOUSEHOLD", "HOBBIES" (e.g., Lebensmittel -> FOODS, Haushalt -> HOUSEHOLD)
    - dept_id: "FOODS_1", "FOODS_2", "FOODS_3", "HOUSEHOLD_1", "HOUSEHOLD_2", "HOBBIES_1", "HOBBIES_2"
-   - state_id: "CA", "TX", "WI"
-   - store_id: "CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", "WI_2", "WI_3"
-   - Leave any unmentioned scope key as null.
-3. Valid tier keys for tier_lead_time_delays:
+   - state_id: "CA", "TX", "WI" (Kalifornien -> CA, Texas -> TX, Wisconsin -> WI)
+   - store_id: "CA_1".."CA_4", "TX_1".."TX_3", "WI_1".."WI_3"
+   - item_id: exact M5 article ID if mentioned (e.g., "FOODS_3_664"), else null.
+4. Valid tier keys for tier_lead_time_delays:
    "retail_store", "regional_warehouse", "distributor", "factory".
-4. Return ONLY valid JSON matching this exact schema:
+5. Return ONLY valid JSON matching this exact schema:
 {
+  "response_language": "en",
   "scope": {
     "cat_id": null,
     "dept_id": null,
@@ -44,7 +48,7 @@ STRICT ANTI-HALLUCINATION RULES:
   "needs_clarification": false,
   "sensitivity_delay_range": [],
   "clarification_note": "",
-  "signal_summary": "1-2 sentence summary of the parsed demand & supply signals."
+  "signal_summary": "1-2 sentence summary in the user's language."
 }
 """
 
@@ -54,11 +58,11 @@ def build_demand_signal_user_prompt(
     default_start_day: int = 15,
     available_presets: list[str] | None = None,
 ) -> str:
-    """Build the user prompt passed to Gemini for structured scenario extraction."""
+    """Build the user prompt passed to the LLM for structured multilingual scenario extraction."""
     presets_txt = ", ".join(available_presets or [])
     return (
         f"User Query / External Alert:\n\"\"\"{user_query}\"\"\"\n\n"
-        f"Default simulation shock_start_day (if user says 'next X days' without a specific date): {default_start_day}\n"
+        f"Default simulation shock_start_day (if user says 'next X days' / 'nächste X Tage' without a date): {default_start_day}\n"
         f"Available predefined presets for reference: {presets_txt}\n\n"
-        "Extract the exact structured JSON following all anti-hallucination rules."
+        "Extract the exact structured JSON following all anti-hallucination and language-detection rules."
     )
