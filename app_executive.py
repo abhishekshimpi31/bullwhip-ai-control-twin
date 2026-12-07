@@ -21,8 +21,11 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import config
-from src.agents.coordinating_agent import run_control_tower
+from src.agents.coordinating_agent import run_coordinating_agent, run_surging_articles_batch
+from src.agents.demand_signal_agent import run_demand_signal_agent
+from src.agents.inventory_planning_agent import generate_candidate_policies
 from src.agents.llm_client import get_provider_status
+from src.agents.simulation_agent import run_simulation_agent
 from src.demand_forecasting.model_training.drift_monitor import (
     compute_article_reality_scorecard,
     compute_feature_drift_summary,
@@ -253,12 +256,50 @@ providers = get_provider_status()
 
 if "exec_ct_result" not in st.session_state:
     st.session_state["exec_ct_result"] = None
-if "exec_last_chat" not in st.session_state:
-    st.session_state["exec_last_chat"] = ""
+if "exec_bot_mode" not in st.session_state:
+    st.session_state["exec_bot_mode"] = False
+if "exec_chat_history" not in st.session_state:
+    st.session_state["exec_chat_history"] = [
+        {
+            "role": "assistant",
+            "content": (
+                "Hi! I'm your **Bullwhip AI Copilot** (English & Deutsch). "
+                "Ask about any store, department, or article—I'll run the 4 agents and update the live dashboard automatically!"
+            ),
+        }
+    ]
+
+# Pin the AI Copilot popover button as a floating bottom-right e-commerce style bubble
+st.html(
+    """
+    <style>
+    .st-key-copilot_bubble {
+        position: fixed !important;
+        bottom: 24px !important;
+        right: 24px !important;
+        z-index: 9999 !important;
+        width: auto !important;
+    }
+    .st-key-copilot_bubble button {
+        background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+        color: #FFFFFF !important;
+        border: none !important;
+        border-radius: 999px !important;
+        padding: 0.72rem 1.25rem !important;
+        box-shadow: 0 10px 25px rgba(37, 99, 235, 0.35) !important;
+        font-weight: 600 !important;
+    }
+    .st-key-copilot_bubble button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 14px 30px rgba(37, 99, 235, 0.45) !important;
+    }
+    </style>
+    """
+)
 
 # === Executive Top Banner (Clean Native Container) ===
 with st.container(border=True):
-    h_left, h_right = st.columns([1.8, 1.2], vertical_alignment="center")
+    h_left, h_right = st.columns([1.9, 1.1], vertical_alignment="center")
     with h_left:
         st.title(":material/hub: Bullwhip AI Control Twin")
         st.caption(
@@ -272,15 +313,6 @@ with st.container(border=True):
             default="AI Control Tower",
             label_visibility="collapsed",
         )
-        if active_page == "AI Control Tower":
-            input_mode = st.segmented_control(
-                "Input mode",
-                options=["Dashboard controls", "AI Control Tower chatbot"],
-                default="Dashboard controls",
-                label_visibility="collapsed",
-            )
-        else:
-            input_mode = "Dashboard controls"
 
 # === Sidebar Controls ===
 with st.sidebar:
@@ -321,31 +353,42 @@ with st.sidebar:
         st.info("Offline deterministic mode active.", icon=":material/info:")
 
     st.divider()
+    bot_locked = bool(st.session_state.get("exec_bot_mode", False))
+    if bot_locked:
+        st.info(
+            "Manual filters are paused while **AI Copilot Bot Mode** is controlling the dashboard.",
+            title="Bot Mode Active",
+            icon=":material/smart_toy:",
+        )
+        if st.button("Switch back to manual filters", icon=":material/tune:", width="stretch"):
+            st.session_state["exec_bot_mode"] = False
+            st.rerun()
+
     st.subheader("1. Supply chain scope")
-    cat_opt = st.selectbox("Category", ["ALL", "FOODS", "HOUSEHOLD", "HOBBIES"], index=1, help="FOODS is perishable (excess stock spoils); HOUSEHOLD & HOBBIES are durable.")
+    cat_opt = st.selectbox("Category", ["ALL", "FOODS", "HOUSEHOLD", "HOBBIES"], index=1, disabled=bot_locked, help="FOODS is perishable (excess stock spoils); HOUSEHOLD & HOBBIES are durable.")
     dept_choices = ["ALL"] + sorted(
         feed_df["dept_id"].unique().tolist()
         if cat_opt == "ALL"
         else feed_df.loc[feed_df["cat_id"] == cat_opt, "dept_id"].unique().tolist()
     )
     dept_default = dept_choices.index("FOODS_3") if "FOODS_3" in dept_choices else 0
-    dept_opt = st.selectbox("Department", dept_choices, index=dept_default, help="Pick a department (20 stratified SKUs) or ALL.")
+    dept_opt = st.selectbox("Department", dept_choices, index=dept_default, disabled=bot_locked, help="Pick a department (20 stratified SKUs) or ALL.")
 
-    state_opt = st.selectbox("State", ["ALL", "CA", "TX", "WI"], index=1, help="Filter by US state to simulate regional weather or transport disruptions.")
+    state_opt = st.selectbox("State", ["ALL", "CA", "TX", "WI"], index=1, disabled=bot_locked, help="Filter by US state to simulate regional weather or transport disruptions.")
     store_choices = ["ALL"] + sorted(
         feed_df["store_id"].unique().tolist()
         if state_opt == "ALL"
         else feed_df.loc[feed_df["state_id"] == state_opt, "store_id"].unique().tolist()
     )
     store_default = store_choices.index("CA_3") if "CA_3" in store_choices else 0
-    store_opt = st.selectbox("Store", store_choices, index=store_default, help="Inspect one store (e.g. CA_3, #1 revenue store) or ALL stores.")
+    store_opt = st.selectbox("Store", store_choices, index=store_default, disabled=bot_locked, help="Inspect one store (e.g. CA_3, #1 revenue store) or ALL stores.")
 
     art_pool = feed_df
     if cat_opt != "ALL":
         art_pool = art_pool[art_pool["cat_id"] == cat_opt]
     if dept_opt != "ALL":
         art_pool = art_pool[art_pool["dept_id"] == dept_opt]
-    article_opt = st.selectbox("Article (SKU)", ["ALL"] + sorted(art_pool["item_id"].unique().tolist()), index=0, help="Select ALL to auto-scan surging articles, or choose 1 specific SKU.")
+    article_opt = st.selectbox("Article (SKU)", ["ALL"] + sorted(art_pool["item_id"].unique().tolist()), index=0, disabled=bot_locked, help="Select ALL to auto-scan surging articles, or choose 1 specific SKU.")
 
     selected_scope = {}
     if cat_opt != "ALL":
@@ -367,6 +410,7 @@ with st.sidebar:
         max_value=56,
         value=56,
         step=7,
+        disabled=bot_locked,
         help="Length of the 4-Tier Beer Game Digital Twin run (default 56 days = 8 weeks). Longer horizons capture the full upstream Bullwhip wave and recovery.",
     )
     presets = sc_config["external_shock_presets"]
@@ -376,13 +420,14 @@ with st.sidebar:
         options=preset_keys,
         index=preset_keys.index("combined_crisis"),
         format_func=lambda k: presets[k]["label"],
+        disabled=bot_locked,
         help="Select a predefined real-world disruption or toggle custom sliders below.",
     )
 
-    customize_shock = st.toggle("Customize disruption sliders", value=False, help="Adjust demand surge %, tier delays, truck capacity, and tariff rates manually.")
+    customize_shock = st.toggle("Customize disruption sliders", value=False, disabled=bot_locked, help="Adjust demand surge %, tier delays, truck capacity, and tariff rates manually.")
     base_shock = presets[selected_preset]
     custom_shock_cfg = None
-    if customize_shock:
+    if customize_shock and not bot_locked:
         d_mult = st.slider("Demand multiplier", 0.70, 2.00, float(base_shock["demand_multiplier"]), 0.05, help="Higher -> stronger demand surge & bigger Mode A Bullwhip spike.")
         s_start = st.slider("Shock start day", 5, min(40, sim_horizon_days - 5), min(int(base_shock["shock_start_day"]), sim_horizon_days - 5), 1, help="Day the disruption starts inside the simulation.")
         s_dur = st.slider("Shock duration (days)", 0, 35, int(base_shock["shock_duration_days"]), 1, help="Longer duration -> deeper inventory drain & stronger recovery wave.")
@@ -404,9 +449,9 @@ with st.sidebar:
         }
 
     with st.expander("Optional: test custom Mode B policy"):
-        enable_custom_pol = st.checkbox("Include custom policy in scorecard", value=False)
+        enable_custom_pol = st.checkbox("Include custom policy in scorecard", value=False, disabled=bot_locked)
         custom_policy_cfg = None
-        if enable_custom_pol:
+        if enable_custom_pol and not bot_locked:
             c_alpha = st.slider("Order smoothing alpha", 0.08, 0.45, 0.16, 0.02, help="Higher -> faster reaction, higher Bullwhip; Lower -> steadier factory orders.")
             c_z = st.slider("Safety stock z-score", 1.00, 2.58, 1.80, 0.05, help="Higher -> fewer lost sales, higher holding/spoilage cost.")
             c_pre = st.slider("Pre-build buffer (days)", 0.0, 6.0, 2.0, 0.5, help="Extra days of stock built ahead of disruptions.")
@@ -424,7 +469,7 @@ with st.sidebar:
                 "rationale": "Custom replenishment policy tuned by planner.",
             }
 
-    run_dash_btn = st.button("Run 4-agent simulation", type="primary", icon=":material/play_arrow:", width="stretch")
+    run_dash_btn = st.button("Run 4-agent simulation", type="primary", icon=":material/play_arrow:", disabled=bot_locked, width="stretch")
 
 # === PAGE 2: FORECAST REALITY & MODEL HEALTH ===
 if active_page == "Forecast Reality & Model Health":
@@ -526,59 +571,213 @@ if active_page == "Forecast Reality & Model Health":
         st.dataframe(art_reality_df, width="stretch", hide_index=True)
     st.stop()
 
-# === PAGE 1: AI CONTROL TOWER ===
-if input_mode == "AI Control Tower chatbot":
-    with st.container(border=True):
-        st.subheader(":material/smart_toy: Multilingual AI Control Tower Copilot (English & Deutsch)")
-        st.caption("Ask in English or German about any store, department, or article—all 4 agents coordinate on the 4-Tier Beer Game Digital Twin in seconds.")
-        ex_cols = st.columns(3)
-        ex1 = ex_cols[0].button("EN · CA_3 FOODS_3 (+30% 14d + 10d delay)", width="stretch")
-        ex2 = ex_cols[1].button("DE · CA_3 FOODS_3 (+30% & 10d Werk-Verzögerung)", width="stretch")
-        ex3 = ex_cols[2].button("EN · Heavy snow in Wisconsin (WI) for FOODS", width="stretch")
+def _execute_with_live_agent_steps(
+    mode: str,
+    feed_df: pd.DataFrame,
+    risk_df: pd.DataFrame,
+    sc_config: dict,
+    selected_llm_model: str,
+    use_llm: bool,
+    horizon_days: int,
+    scope: dict | None = None,
+    preset_key: str | None = None,
+    shock_cfg: dict | None = None,
+    user_query: str | None = None,
+    custom_policy: dict | None = None,
+) -> dict:
+    """Run Agents 1 -> 2 -> 3 -> 4 sequentially with a live step-by-step st.status timeline."""
+    effective_use_llm = bool(use_llm and selected_llm_model != "offline")
 
-        chat_prompt = st.chat_input("Ask in English or German — e.g., What if demand for FOODS_3 in CA_3 jumps 30% for 14 days with a 10 day factory delay?")
-        active_query = None
-        if ex1:
-            active_query = "What happens if demand for FOODS_3 in CA_3 jumps 30% for the next 14 days while our factory has a 10 day delivery delay?"
-        elif ex2:
-            active_query = "Was passiert, wenn die Nachfrage für FOODS_3 in der Filiale CA_3 für die nächsten 14 Tage um 30% steigt und unser Werk 10 Tage Lieferverzögerung hat?"
-        elif ex3:
-            active_query = "Heavy snow warning in Wisconsin for FOODS next week — how should we protect fill rate and suppress Bullwhip?"
-        elif chat_prompt:
-            active_query = chat_prompt
+    with st.status("Starting AI Control Tower...", expanded=True) as status:
+        # Step 1: Guardrail + Agent 1
+        if mode == "chatbot":
+            st.write(":material/shield: **Security Guardrail & Agent 1 (Demand & Signal):** Screening prompt, parsing entities, and verifying dataset...")
+        else:
+            st.write(":material/radar: **Agent 1 (Demand & Signal):** Loading XGBoost forecast & scanning surging articles...")
 
-        if active_query:
-            st.session_state["exec_last_chat"] = active_query
-            with st.spinner(f"Running 4-Agent Beer Game Control Tower ({selected_llm_model})..."):
-                st.session_state["exec_ct_result"] = run_control_tower(
-                    mode="chatbot",
-                    user_query=active_query,
-                    custom_policy=custom_policy_cfg,
-                    use_llm=use_llm,
-                    llm_model=selected_llm_model,
-                    horizon_days=sim_horizon_days,
-                    feed_df=feed_df,
-                    risk_df=risk_df,
-                    sc_config=sc_config,
+        demand_brief = run_demand_signal_agent(
+            mode=mode,
+            scope=scope,
+            preset_key=preset_key,
+            shock_cfg=shock_cfg,
+            user_query=user_query,
+            feed_df=feed_df,
+            risk_df=risk_df,
+            sc_config=sc_config,
+            llm_model=selected_llm_model,
+            horizon_days=horizon_days,
+        )
+
+        if demand_brief.get("guardrail_blocked"):
+            st.write(f":material/gpp_bad: **Stopped at Security Guardrail** (`{demand_brief.get('guardrail_category')}`) — Agents 2, 3 & 4 skipped.")
+            status.update(label="Stopped at Agent 1 — Blocked by Security Guardrail", state="error", expanded=True)
+            return {
+                "guardrail_blocked": True,
+                "guardrail_category": demand_brief.get("guardrail_category"),
+                "guardrail_reason": demand_brief.get("guardrail_reason"),
+                "entity_not_found": False,
+                "demand_brief": demand_brief,
+                "candidate_policies": [],
+                "simulation": None,
+                "coordination": None,
+                "surging_articles_table": pd.DataFrame(),
+            }
+
+        if demand_brief.get("entity_not_found"):
+            st.write(":material/search_off: **Stopped at Agent 1** — Requested store/state/department/article not found in dataset. Agents 2, 3 & 4 skipped.")
+            status.update(label="Stopped at Agent 1 — Entity Not Found in Dataset", state="error", expanded=True)
+            return {
+                "guardrail_blocked": False,
+                "entity_not_found": True,
+                "entity_error_message": demand_brief.get("entity_error_message"),
+                "demand_brief": demand_brief,
+                "candidate_policies": [],
+                "simulation": None,
+                "coordination": None,
+                "surging_articles_table": pd.DataFrame(),
+            }
+
+        st.write(
+            f":material/check_circle: **Agent 1 Done:** Verified `{demand_brief['scope'] or 'ALL_NETWORK'}` "
+            f"(`{demand_brief['scope_meta']['num_series']}` series, {demand_brief['forecast_diagnostics'].get('surging_articles_count', 0)} surging SKUs)."
+        )
+
+        # Step 2: Agent 2
+        st.write(":material/inventory: **Agent 2 (Inventory & Planning):** Designing product-aware procurement & factory playbooks...")
+        candidates = generate_candidate_policies(
+            demand_brief, sc_config=sc_config, custom_policy=custom_policy
+        )
+        st.write(f":material/check_circle: **Agent 2 Done:** Generated **{len(candidates)}** playbooks for `{demand_brief['scope_meta']['dominant_cat']}`.")
+
+        # Step 3: Agent 3 (4-Tier Beer Game Twin)
+        st.write(f":material/science: **Agent 3 (4-Tier Beer Game Digital Twin):** Stress-testing Mode A vs. all {len(candidates)} playbooks over {horizon_days} days...")
+        sim_result = run_simulation_agent(
+            demand_brief,
+            candidates,
+            sc_config=sc_config,
+            enable_llm_fallback=effective_use_llm,
+            enable_llm_summary=False,
+        )
+        fb_note = f" (Fallback triggered: `{sim_result['fallback_source']}`)" if sim_result["fallback_triggered"] else ""
+        st.write(
+            f":material/check_circle: **Agent 3 Done:** Winner `{sim_result['best_policy_name']}` "
+            f"(`{sim_result['best_mode_b_kpis']['decision_tier']}`, Bullwhip `{sim_result['best_mode_b_kpis']['factory_bullwhip']:.2f}x`){fb_note}."
+        )
+
+        # Step 4: Agent 4 (Coordinating Advisor)
+        st.write(f":material/verified: **Agent 4 (Executive Advisor · `{selected_llm_model}`):** Writing plain-language P&L & action plan...")
+        coordination = run_coordinating_agent(
+            demand_brief,
+            sim_result,
+            use_llm_memo=effective_use_llm,
+            llm_model=selected_llm_model,
+        )
+        surging_tbl = run_surging_articles_batch(
+            demand_brief, feed_df=feed_df, risk_df=risk_df, sc_config=sc_config, top_n=8
+        )
+        st.write(f":material/check_circle: **Agent 4 Done:** Executive brief ready (`{coordination['memo_source']}`).")
+        status.update(label="All 4 Agents Completed — Coordinated Plan Ready!", state="complete", expanded=False)
+
+    return {
+        "guardrail_blocked": False,
+        "entity_not_found": False,
+        "demand_brief": demand_brief,
+        "candidate_policies": candidates,
+        "simulation": sim_result,
+        "coordination": coordination,
+        "surging_articles_table": surging_tbl,
+    }
+
+
+# === PAGE 1: AI CONTROL TOWER (ALWAYS VISIBLE) + FLOATING BOTTOM-RIGHT CHAT BUBBLE ===
+if run_dash_btn or st.session_state["exec_ct_result"] is None:
+    st.session_state["exec_ct_result"] = _execute_with_live_agent_steps(
+        mode="dashboard",
+        feed_df=feed_df,
+        risk_df=risk_df,
+        sc_config=sc_config,
+        selected_llm_model=selected_llm_model,
+        use_llm=use_llm,
+        horizon_days=sim_horizon_days,
+        scope=selected_scope,
+        preset_key=selected_preset if not customize_shock else None,
+        shock_cfg=custom_shock_cfg,
+        custom_policy=custom_policy_cfg,
+    )
+
+# Floating Bottom-Right AI Copilot Popover Bubble (E-Commerce Style)
+with st.popover(":material/smart_toy: AI Copilot (EN / DE)", key="copilot_bubble"):
+    st.markdown("##### :material/smart_toy: Bullwhip AI Copilot")
+    st.caption("Ask in English or German—valid scenarios automatically recalculate and update the dashboard.")
+
+    # Quick 1-click demo chips
+    q_c1, q_c2, q_c3 = st.columns(3)
+    quick_q = None
+    if q_c1.button("EN · CA_3 +30%", width="stretch", key="chip_en"):
+        quick_q = "What happens if demand for FOODS_3 in CA_3 jumps 30% for the next 14 days while our factory has a 10 day delivery delay?"
+    if q_c2.button("DE · CA_3 +30%", width="stretch", key="chip_de"):
+        quick_q = "Was passiert, wenn die Nachfrage für FOODS_3 in der Filiale CA_3 für die nächsten 14 Tage um 30% steigt und unser Werk 10 Tage Lieferverzögerung hat?"
+    if q_c3.button("Snow · WI", width="stretch", key="chip_snow"):
+        quick_q = "Heavy snow warning in Wisconsin for FOODS next week — how should we protect fill rate and suppress Bullwhip?"
+
+    # Scrollable multi-turn conversation history
+    chat_box = st.container(height=300, border=True)
+    with chat_box:
+        for msg in st.session_state["exec_chat_history"]:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+    # Multi-turn input form inside the popover
+    with st.form("copilot_chat_form", clear_on_submit=True):
+        f_col1, f_col2 = st.columns([4.2, 1.0], vertical_alignment="bottom")
+        typed_q = f_col1.text_input(
+            "Your supply chain question",
+            placeholder="e.g., Check FOODS_3 in CA_3 +30% 14d + 10d delay...",
+            label_visibility="collapsed",
+        )
+        send_clicked = f_col2.form_submit_button("Send", type="primary", width="stretch")
+
+    incoming_q = quick_q or (typed_q.strip() if send_clicked and typed_q.strip() else None)
+    if incoming_q:
+        st.session_state["exec_chat_history"].append({"role": "user", "content": incoming_q})
+        chat_res = _execute_with_live_agent_steps(
+            mode="chatbot",
+            feed_df=feed_df,
+            risk_df=risk_df,
+            sc_config=sc_config,
+            selected_llm_model=selected_llm_model,
+            use_llm=use_llm,
+            horizon_days=sim_horizon_days,
+            user_query=incoming_q,
+            custom_policy=custom_policy_cfg,
+        )
+        if chat_res.get("guardrail_blocked"):
+            reply = f":material/gpp_bad: **Blocked by Safety Guardrail ({chat_res.get('guardrail_category')}):** {chat_res.get('guardrail_reason')}"
+        elif chat_res.get("entity_not_found"):
+            reply = f":material/search_off: **Not Found in Dataset (Stopped at Agent 1):** {chat_res.get('entity_error_message')}"
+        else:
+            # Valid run -> activate Bot Mode (locks sidebar hard filters) & update live dashboard!
+            st.session_state["exec_bot_mode"] = True
+            st.session_state["exec_ct_result"] = chat_res
+            c_mb = chat_res["simulation"]["best_mode_b_kpis"]
+            c_lang = chat_res["demand_brief"].get("response_language", "en")
+            c_scope = ", ".join(f"{k}={v}" for k, v in chat_res["demand_brief"]["scope"].items()) or "All Network"
+            if c_lang == "de":
+                reply = (
+                    f":material/check_circle: **Fertig!** Berechnung für `{c_scope}` abgeschlossen:\n"
+                    f"- **Werk-Peitscheneffekt:** `{c_mb['factory_bullwhip']:.2f}x` (`-{c_mb['bullwhip_reduction_pct']:.1f}%`)\n"
+                    f"- **Lieferfähigkeit:** `{c_mb['fill_rate_pct']:.1f}%` · **Nettogewinn:** `${c_mb['net_profit_usd']:,.2f}` (`{c_mb['net_profit_margin_pct']:.1f}%` Marge)\n\n"
+                    f"**Bitte prüfen Sie das aktualisierte Dashboard im Hintergrund!**"
                 )
-    if st.session_state["exec_last_chat"]:
-        st.info(f"**Active Query:** {st.session_state['exec_last_chat']}", icon=":material/chat:")
-else:
-    if run_dash_btn or st.session_state["exec_ct_result"] is None:
-        with st.spinner(f"Running 4-Agent Beer Game Control Tower ({selected_llm_model})..."):
-            st.session_state["exec_ct_result"] = run_control_tower(
-                mode="dashboard",
-                scope=selected_scope,
-                preset_key=selected_preset if not customize_shock else None,
-                shock_cfg=custom_shock_cfg,
-                custom_policy=custom_policy_cfg,
-                use_llm=use_llm,
-                llm_model=selected_llm_model,
-                horizon_days=sim_horizon_days,
-                feed_df=feed_df,
-                risk_df=risk_df,
-                sc_config=sc_config,
-            )
+            else:
+                reply = (
+                    f":material/check_circle: **Calculation complete** for `{c_scope}`:\n"
+                    f"- **Factory Bullwhip:** `{c_mb['factory_bullwhip']:.2f}x` (`-{c_mb['bullwhip_reduction_pct']:.1f}%`)\n"
+                    f"- **Fill Rate:** `{c_mb['fill_rate_pct']:.1f}%` · **Net Profit:** `${c_mb['net_profit_usd']:,.2f}` (`{c_mb['net_profit_margin_pct']:.1f}%` margin)\n\n"
+                    f"**Please check the updated dashboard behind this window!**"
+                )
+        st.session_state["exec_chat_history"].append({"role": "assistant", "content": reply})
+        st.rerun()
 
 res = st.session_state["exec_ct_result"]
 if res is None:
@@ -591,6 +790,14 @@ if res.get("guardrail_blocked"):
         "forecasting, inventory, or disruption question (in English or German).",
         title="Security & Safety Guardrail Blocked Request",
         icon=":material/gpp_bad:",
+    )
+    st.stop()
+
+if res.get("entity_not_found"):
+    st.warning(
+        res.get("entity_error_message", "Requested store, state, department, or article does not exist in our dataset."),
+        title="Entity Not Found in Dataset (Zero Hallucination Guard)",
+        icon=":material/search_off:",
     )
     st.stop()
 
@@ -607,6 +814,33 @@ if brief["needs_clarification"]:
         f"{brief['clarification_note']} Showing bounded sensitivity sweep across {brief['sensitivity_delay_range']} delay days in P&L & Trade-Offs.",
         title="Clarification Recommended — Vague Disruption Duration",
         icon=":material/warning:",
+    )
+
+# === Visible Active Mode & Scope Strip (Clearly Shows Bot Selections on Screen!) ===
+is_bot_active = bool(st.session_state.get("exec_bot_mode", False))
+scope_dict = brief.get("scope") or {}
+scope_pills = [
+    f"**Category:** `{scope_dict.get('cat_id', 'ALL')}`",
+    f"**Department:** `{scope_dict.get('dept_id', 'ALL')}`",
+    f"**State:** `{scope_dict.get('state_id', 'ALL')}`",
+    f"**Store:** `{scope_dict.get('store_id', 'ALL')}`",
+    f"**Article:** `{scope_dict.get('item_id', 'ALL')}`",
+]
+shock_mult = float(brief["shock_cfg"].get("demand_multiplier", 1.0))
+shock_delays = brief["shock_cfg"].get("tier_lead_time_delays") or {}
+delay_txt = ", ".join(f"{k.replace('_', ' ').title()}: +{v}d" for k, v in shock_delays.items()) if shock_delays else "None"
+
+if is_bot_active:
+    st.info(
+        f"**Active Bot Selection:**  " + "  ·  ".join(scope_pills) + "\n\n"
+        f"**Scenario:** `{brief['shock_cfg']['label']}`  ·  **Demand Factor:** `{shock_mult:.2f}x`  ·  **Delays:** `{delay_txt}`  ·  **Horizon:** `{active_days} days`",
+        title="AI Copilot Bot Mode Active (Manual Sidebar Filters Deactivated)",
+        icon=":material/smart_toy:",
+    )
+else:
+    st.caption(
+        ":material/tune: **Manual Dashboard Mode:**  " + "  ·  ".join(scope_pills)
+        + f"  ·  **Scenario:** `{brief['shock_cfg']['label']}` (`{active_days}d`)"
     )
 
 # === Live 4-Agent Pipeline Strip ===
@@ -639,12 +873,26 @@ tab_exec, tab_pnl, tab_twin, tab_forecast = st.tabs(
 )
 
 with tab_exec:
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Factory Bullwhip Ratio", f"{mb['factory_bullwhip']:.2f}x", f"{-mb['bullwhip_reduction_pct']:+.1f}% vs Mode A ({ma['factory_bullwhip']:.2f}x)", delta_color="inverse", border=True, help="Factory order volatility vs. customer demand. Closer to 1.0x or lower = calm factory.")
+    # Compute Forecast Demand KPI & Demand Increase (%) vs. 28-Day Baseline
+    trace_b_df = sim["best_mode_b_trace"]
+    total_fc_units = float(trace_b_df["shared_forecast"].sum())
+    baseline_total_units = float(brief["daily_demand_df"]["trend_baseline"].sum())
+    fc_change_pct = ((total_fc_units - baseline_total_units) / baseline_total_units * 100.0) if baseline_total_units > 0 else 0.0
+    shock_pct_note = f"{fc_change_pct:+.1f}% vs baseline"
+
+    k0, k1, k2, k3, k4, k5 = st.columns(6)
+    k0.metric(
+        f"Forecast Demand ({active_days}d)",
+        f"{total_fc_units:,.0f} u",
+        shock_pct_note,
+        border=True,
+        help="Total XGBoost forecasted customer demand over the active simulation horizon and % change vs. the historical 28-day baseline trend.",
+    )
+    k1.metric("Factory Bullwhip", f"{mb['factory_bullwhip']:.2f}x", f"{-mb['bullwhip_reduction_pct']:+.1f}% vs Mode A", delta_color="inverse", border=True, help="Factory order volatility vs. customer demand. Closer to 1.0x or lower = calm factory.")
     k2.metric("Customer Fill Rate", f"{mb['fill_rate_pct']:.1f}%", f"{mb['fill_rate_gain_pts']:+.1f} pts vs Mode A", border=True, help="Share of customer demand fulfilled on-shelf without lost sales.")
-    k3.metric("Supply Chain Cost Saved", f"${mb['sc_cost_savings_usd']:,.2f}", f"Mode B: ${mb['total_sc_cost_usd']:,.2f}", border=True, help="Total savings across holding, spoilage, shipping, transfers, overtime & backorders.")
+    k3.metric("SC Cost Saved", f"${mb['sc_cost_savings_usd']:,.2f}", f"Mode B: ${mb['total_sc_cost_usd']:,.2f}", border=True, help="Total savings across holding, spoilage, shipping, transfers, overtime & backorders.")
     k4.metric(f"Net Profit ({active_days}d)", f"${mb['net_profit_usd']:,.2f}", f"${mb['net_profit_gain_usd']:+,.2f} vs Mode A", border=True, help="Revenue minus product cost and all supply chain operating costs.")
-    k5.metric("Net Profit Margin", f"{mb['net_profit_margin_pct']:.2f}%", f"{mb['margin_delta_pts']:+.2f} pts vs Mode A", border=True, help="Percentage of revenue kept as net profit.")
+    k5.metric("Net Margin", f"{mb['net_profit_margin_pct']:.2f}%", f"{mb['margin_delta_pts']:+.2f} pts vs Mode A", border=True, help="Percentage of revenue kept as net profit.")
 
     left_c, right_c = st.columns([1.35, 1.0])
     with left_c:

@@ -24,8 +24,11 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import config
-from src.agents.coordinating_agent import run_control_tower
+from src.agents.coordinating_agent import run_coordinating_agent, run_surging_articles_batch
+from src.agents.demand_signal_agent import run_demand_signal_agent
+from src.agents.inventory_planning_agent import generate_candidate_policies
 from src.agents.llm_client import get_provider_status, is_llm_available
+from src.agents.simulation_agent import run_simulation_agent
 from src.demand_forecasting.model_training.drift_monitor import (
     compute_article_reality_scorecard,
     compute_feature_drift_summary,
@@ -203,31 +206,58 @@ llm_ready = is_llm_available()
 
 if "ct_result" not in st.session_state:
     st.session_state["ct_result"] = None
-if "last_chat_query" not in st.session_state:
-    st.session_state["last_chat_query"] = ""
+if "app_chat_history" not in st.session_state:
+    st.session_state["app_chat_history"] = [
+        {
+            "role": "assistant",
+            "content": (
+                "Hi! I'm your **Bullwhip AI Copilot** (English & Deutsch). "
+                "Ask about any store, department, or article—I'll run the 4 agents and update the live dashboard automatically!"
+            ),
+        }
+    ]
+
+# Pin the AI Copilot popover button as a floating bottom-right bubble
+st.html(
+    """
+    <style>
+    .st-key-app_copilot_bubble {
+        position: fixed !important;
+        bottom: 24px !important;
+        right: 24px !important;
+        z-index: 9999 !important;
+        width: auto !important;
+    }
+    .st-key-app_copilot_bubble button {
+        background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+        color: #FFFFFF !important;
+        border: none !important;
+        border-radius: 999px !important;
+        padding: 0.72rem 1.25rem !important;
+        box-shadow: 0 10px 25px rgba(37, 99, 235, 0.35) !important;
+        font-weight: 600 !important;
+    }
+    .st-key-app_copilot_bubble button:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 14px 30px rgba(37, 99, 235, 0.45) !important;
+    }
+    </style>
+    """
+)
 
 # === Header & Top-Level Page Navigation ===
 st.title(":material/hub: Bullwhip AI Control Twin")
 st.caption(
-    "Demand Forecasting (Kaggle M5 + XGBoost) · 4-Tier Digital Twin · "
+    "Demand Forecasting (Kaggle M5 + XGBoost) · 4-Tier Beer Game Digital Twin · "
     "Autonomous Multi-Agent Supply Chain Control Tower"
 )
 
-nav_col, mode_col = st.columns([1.2, 1.0])
-with nav_col:
-    active_page = st.segmented_control(
-        "Workspace page",
-        options=["AI Control Tower", "Forecast Reality & Model Health"],
-        default="AI Control Tower",
-        label_visibility="collapsed",
-    )
-with mode_col:
-    input_mode = st.segmented_control(
-        "Control interface mode",
-        options=["Dashboard controls", "AI Control Tower chatbot"],
-        default="Dashboard controls",
-        label_visibility="collapsed",
-    ) if active_page == "AI Control Tower" else "Dashboard controls"
+active_page = st.segmented_control(
+    "Workspace page",
+    options=["AI Control Tower", "Forecast Reality & Model Health"],
+    default="AI Control Tower",
+    label_visibility="collapsed",
+)
 
 # === Sidebar Configuration (Always Visible & Interactive) ===
 with st.sidebar:
@@ -257,11 +287,13 @@ with st.sidebar:
 
     status_bits = []
     if providers.get("openai"):
-        status_bits.append("OpenAI Ready")
+        status_bits.append("OpenAI")
     if providers.get("gemini"):
-        status_bits.append("Gemini Backup Ready")
+        status_bits.append("Gemini")
+    if providers.get("langsmith"):
+        status_bits.append("LangSmith Tracing")
     if status_bits:
-        st.success(" · ".join(status_bits), icon=":material/check_circle:")
+        st.success(" · ".join(status_bits) + " Active", icon=":material/check_circle:")
     else:
         st.info("Offline deterministic mode (add OPENAI_API_KEY or GEMINI_API_KEY in .env).", icon=":material/info:")
 
@@ -685,68 +717,199 @@ if active_page == "Forecast Reality & Model Health":
     st.dataframe(art_reality_df, width="stretch", hide_index=True)
     st.stop()
 
-# === PAGE 1: AI CONTROL TOWER ===
-if input_mode == "AI Control Tower chatbot":
-    with st.container(border=True):
-        st.subheader(":material/smart_toy: Natural-language what-if & disruption copilot")
-        st.caption(
-            "Ask about any store, department, or specific article (e.g., FOODS_3_664 in CA_3), or paste an external disruption alert. "
-            "Agent 1 extracts explicit parameters and runs the exact same 4-tier Digital Twin."
+def _execute_with_live_agent_steps(
+    mode: str,
+    scope: dict | None = None,
+    preset_key: str | None = None,
+    shock_cfg: dict | None = None,
+    user_query: str | None = None,
+    custom_policy: dict | None = None,
+) -> dict:
+    """Run Agents 1 -> 2 -> 3 -> 4 sequentially with a live st.status timeline."""
+    effective_use_llm = bool(use_llm and selected_llm_model != "offline")
+
+    with st.status("Starting AI Control Tower...", expanded=True) as status:
+        if mode == "chatbot":
+            st.write(":material/shield: **Security Guardrail & Agent 1 (Demand & Signal):** Screening prompt, parsing entities, and verifying dataset...")
+        else:
+            st.write(":material/radar: **Agent 1 (Demand & Signal):** Loading XGBoost forecast & scanning surging articles...")
+
+        demand_brief = run_demand_signal_agent(
+            mode=mode,
+            scope=scope,
+            preset_key=preset_key,
+            shock_cfg=shock_cfg,
+            user_query=user_query,
+            feed_df=feed_df,
+            risk_df=risk_df,
+            sc_config=sc_config,
+            llm_model=selected_llm_model,
+            horizon_days=sim_horizon_days,
         )
-        ex_cols = st.columns(3)
-        ex1 = ex_cols[0].button("EN: FOODS_3_664 @ CA_3 (+30% 14d)", width="stretch")
-        ex2 = ex_cols[1].button("DE: +30% Nachfrage & 10d Werk-Verzögerung", width="stretch")
-        ex3 = ex_cols[2].button("EN: Heavy snow in Wisconsin (WI)", width="stretch")
 
-        chat_prompt = st.chat_input("Ask in English or German — e.g., Was passiert bei +30% Nachfrage für FOODS_3 in CA_3 und 10 Tagen Lieferverzögerung?")
+        if demand_brief.get("guardrail_blocked"):
+            st.write(f":material/gpp_bad: **Stopped at Security Guardrail** (`{demand_brief.get('guardrail_category')}`) — Agents 2, 3 & 4 skipped.")
+            status.update(label="Stopped at Agent 1 — Blocked by Security Guardrail", state="error", expanded=True)
+            return {
+                "guardrail_blocked": True,
+                "guardrail_category": demand_brief.get("guardrail_category"),
+                "guardrail_reason": demand_brief.get("guardrail_reason"),
+                "entity_not_found": False,
+                "demand_brief": demand_brief,
+                "candidate_policies": [],
+                "simulation": None,
+                "coordination": None,
+                "surging_articles_table": pd.DataFrame(),
+            }
 
-        active_query = None
-        if ex1:
-            active_query = "What happens if demand for article FOODS_3_664 in store CA_3 jumps 30% for the next 14 days while our factory has a 10 day delivery delay?"
-        elif ex2:
-            active_query = "Was passiert, wenn die Nachfrage für FOODS_3 in der Filiale CA_3 für die nächsten 14 Tage um 30% steigt und unser Werk 10 Tage Lieferverzögerung hat?"
-        elif ex3:
-            active_query = "Heavy snow warning in Wisconsin for FOODS next week — how should we protect fill rate and suppress Bullwhip?"
-        elif chat_prompt:
-            active_query = chat_prompt
+        if demand_brief.get("entity_not_found"):
+            st.write(":material/search_off: **Stopped at Agent 1** — Requested store/state/department/article not found in dataset. Agents 2, 3 & 4 skipped.")
+            status.update(label="Stopped at Agent 1 — Entity Not Found in Dataset", state="error", expanded=True)
+            return {
+                "guardrail_blocked": False,
+                "entity_not_found": True,
+                "entity_error_message": demand_brief.get("entity_error_message"),
+                "demand_brief": demand_brief,
+                "candidate_policies": [],
+                "simulation": None,
+                "coordination": None,
+                "surging_articles_table": pd.DataFrame(),
+            }
 
-        if active_query:
-            st.session_state["last_chat_query"] = active_query
-            with st.spinner(f"Running 4-Agent Control Tower ({selected_llm_model})..."):
-                st.session_state["ct_result"] = run_control_tower(
-                    mode="chatbot",
-                    user_query=active_query,
-                    custom_policy=custom_policy_cfg,
-                    use_llm=use_llm,
-                    llm_model=selected_llm_model,
-                    horizon_days=sim_horizon_days,
-                    feed_df=feed_df,
-                    risk_df=risk_df,
-                    sc_config=sc_config,
+        st.write(
+            f":material/check_circle: **Agent 1 Done:** Verified `{demand_brief['scope'] or 'ALL_NETWORK'}` "
+            f"(`{demand_brief['scope_meta']['num_series']}` series, {demand_brief['forecast_diagnostics'].get('surging_articles_count', 0)} surging SKUs)."
+        )
+
+        st.write(":material/inventory: **Agent 2 (Inventory & Planning):** Designing product-aware procurement & factory playbooks...")
+        candidates = generate_candidate_policies(demand_brief, sc_config=sc_config, custom_policy=custom_policy)
+        st.write(f":material/check_circle: **Agent 2 Done:** Generated **{len(candidates)}** playbooks.")
+
+        st.write(f":material/science: **Agent 3 (4-Tier Beer Game Twin):** Stress-testing Mode A vs. all {len(candidates)} playbooks over {sim_horizon_days} days...")
+        sim_result = run_simulation_agent(
+            demand_brief,
+            candidates,
+            sc_config=sc_config,
+            enable_llm_fallback=effective_use_llm,
+            enable_llm_summary=False,
+        )
+        fb_note = f" (Fallback: `{sim_result['fallback_source']}`)" if sim_result["fallback_triggered"] else ""
+        st.write(
+            f":material/check_circle: **Agent 3 Done:** Winner `{sim_result['best_policy_name']}` "
+            f"(Bullwhip `{sim_result['best_mode_b_kpis']['factory_bullwhip']:.2f}x`){fb_note}."
+        )
+
+        st.write(f":material/verified: **Agent 4 (Executive Advisor · `{selected_llm_model}`):** Writing plain-language P&L & action plan...")
+        coordination = run_coordinating_agent(
+            demand_brief, sim_result, use_llm_memo=effective_use_llm, llm_model=selected_llm_model
+        )
+        surging_tbl = run_surging_articles_batch(
+            demand_brief, feed_df=feed_df, risk_df=risk_df, sc_config=sc_config, top_n=8
+        )
+        st.write(f":material/check_circle: **Agent 4 Done:** Brief ready (`{coordination['memo_source']}`).")
+        status.update(label="All 4 Agents Completed — Coordinated Plan Ready!", state="complete", expanded=False)
+
+    return {
+        "guardrail_blocked": False,
+        "entity_not_found": False,
+        "demand_brief": demand_brief,
+        "candidate_policies": candidates,
+        "simulation": sim_result,
+        "coordination": coordination,
+        "surging_articles_table": surging_tbl,
+    }
+
+
+# === PAGE 1: AI CONTROL TOWER (ALWAYS VISIBLE) + FLOATING BOTTOM-RIGHT CHAT BUBBLE ===
+if run_dash_btn or st.session_state["ct_result"] is None:
+    st.session_state["ct_result"] = _execute_with_live_agent_steps(
+        mode="dashboard",
+        scope=selected_scope,
+        preset_key=selected_preset if not customize_shock else None,
+        shock_cfg=custom_shock_cfg,
+        custom_policy=custom_policy_cfg,
+    )
+
+with st.popover(":material/smart_toy: AI Copilot (EN / DE)", key="app_copilot_bubble"):
+    st.markdown("##### :material/smart_toy: Bullwhip AI Copilot")
+    st.caption("Ask in English or German—valid scenarios automatically recalculate and update the dashboard.")
+
+    q_c1, q_c2, q_c3 = st.columns(3)
+    quick_q = None
+    if q_c1.button("EN · CA_3 +30%", width="stretch", key="app_chip_en"):
+        quick_q = "What happens if demand for FOODS_3 in CA_3 jumps 30% for the next 14 days while our factory has a 10 day delivery delay?"
+    if q_c2.button("DE · CA_3 +30%", width="stretch", key="app_chip_de"):
+        quick_q = "Was passiert, wenn die Nachfrage für FOODS_3 in der Filiale CA_3 für die nächsten 14 Tage um 30% steigt und unser Werk 10 Tage Lieferverzögerung hat?"
+    if q_c3.button("Snow · WI", width="stretch", key="app_chip_snow"):
+        quick_q = "Heavy snow warning in Wisconsin for FOODS next week — how should we protect fill rate and suppress Bullwhip?"
+
+    chat_box = st.container(height=300, border=True)
+    with chat_box:
+        for msg in st.session_state["app_chat_history"]:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+
+    with st.form("app_copilot_chat_form", clear_on_submit=True):
+        f_col1, f_col2 = st.columns([4.2, 1.0], vertical_alignment="bottom")
+        typed_q = f_col1.text_input(
+            "Your supply chain question",
+            placeholder="e.g., Check FOODS_3 in CA_3 +30% 14d + 10d delay...",
+            label_visibility="collapsed",
+        )
+        send_clicked = f_col2.form_submit_button("Send", type="primary", width="stretch")
+
+    incoming_q = quick_q or (typed_q.strip() if send_clicked and typed_q.strip() else None)
+    if incoming_q:
+        st.session_state["app_chat_history"].append({"role": "user", "content": incoming_q})
+        chat_res = _execute_with_live_agent_steps(
+            mode="chatbot",
+            user_query=incoming_q,
+            custom_policy=custom_policy_cfg,
+        )
+        if chat_res.get("guardrail_blocked"):
+            reply = f":material/gpp_bad: **Blocked by Safety Guardrail ({chat_res.get('guardrail_category')}):** {chat_res.get('guardrail_reason')}"
+        elif chat_res.get("entity_not_found"):
+            reply = f":material/search_off: **Not Found in Dataset (Stopped at Agent 1):** {chat_res.get('entity_error_message')}"
+        else:
+            st.session_state["ct_result"] = chat_res
+            c_mb = chat_res["simulation"]["best_mode_b_kpis"]
+            c_lang = chat_res["demand_brief"].get("response_language", "en")
+            c_scope = ", ".join(f"{k}={v}" for k, v in chat_res["demand_brief"]["scope"].items()) or "All Network"
+            if c_lang == "de":
+                reply = (
+                    f":material/check_circle: **Fertig!** Berechnung für `{c_scope}` abgeschlossen:\n"
+                    f"- **Werk-Peitscheneffekt:** `{c_mb['factory_bullwhip']:.2f}x` (`-{c_mb['bullwhip_reduction_pct']:.1f}%`)\n"
+                    f"- **Lieferfähigkeit:** `{c_mb['fill_rate_pct']:.1f}%` · **Nettogewinn:** `${c_mb['net_profit_usd']:,.2f}` (`{c_mb['net_profit_margin_pct']:.1f}%` Marge)\n\n"
+                    f"**Bitte prüfen Sie das aktualisierte Dashboard im Hintergrund!**"
                 )
-
-    if st.session_state["last_chat_query"]:
-        st.info(f"**Active Query:** {st.session_state['last_chat_query']}", icon=":material/chat:")
-
-else:
-    if run_dash_btn or st.session_state["ct_result"] is None:
-        with st.spinner(f"Running 4-Agent Control Tower ({selected_llm_model})..."):
-            st.session_state["ct_result"] = run_control_tower(
-                mode="dashboard",
-                scope=selected_scope,
-                preset_key=selected_preset if not customize_shock else None,
-                shock_cfg=custom_shock_cfg,
-                custom_policy=custom_policy_cfg,
-                use_llm=use_llm,
-                llm_model=selected_llm_model,
-                horizon_days=sim_horizon_days,
-                feed_df=feed_df,
-                risk_df=risk_df,
-                sc_config=sc_config,
-            )
+            else:
+                reply = (
+                    f":material/check_circle: **Calculation complete** for `{c_scope}`:\n"
+                    f"- **Factory Bullwhip:** `{c_mb['factory_bullwhip']:.2f}x` (`-{c_mb['bullwhip_reduction_pct']:.1f}%`)\n"
+                    f"- **Fill Rate:** `{c_mb['fill_rate_pct']:.1f}%` · **Net Profit:** `${c_mb['net_profit_usd']:,.2f}` (`{c_mb['net_profit_margin_pct']:.1f}%` margin)\n\n"
+                    f"**Please check the updated dashboard behind this window!**"
+                )
+        st.session_state["app_chat_history"].append({"role": "assistant", "content": reply})
+        st.rerun()
 
 res = st.session_state["ct_result"]
 if res is None:
+    st.stop()
+
+if res.get("guardrail_blocked"):
+    st.error(
+        f"{res.get('guardrail_reason', 'Request blocked by safety guardrail.')}",
+        title="Security & Safety Guardrail Blocked Request",
+        icon=":material/gpp_bad:",
+    )
+    st.stop()
+
+if res.get("entity_not_found"):
+    st.warning(
+        res.get("entity_error_message", "Requested store, state, department, or article does not exist in our dataset."),
+        title="Entity Not Found in Dataset (Zero Hallucination Guard)",
+        icon=":material/search_off:",
+    )
     st.stop()
 
 brief = res["demand_brief"]

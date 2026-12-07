@@ -361,6 +361,19 @@ def run_control_tower(
             "guardrail_blocked": True,
             "guardrail_category": demand_brief.get("guardrail_category"),
             "guardrail_reason": demand_brief.get("guardrail_reason"),
+            "entity_not_found": False,
+            "demand_brief": demand_brief,
+            "candidate_policies": [],
+            "simulation": None,
+            "coordination": None,
+            "surging_articles_table": pd.DataFrame(),
+        }
+    if demand_brief.get("entity_not_found"):
+        logger.warning("Control Tower halted — entity not found: %s", demand_brief.get("entity_error_message"))
+        return {
+            "guardrail_blocked": False,
+            "entity_not_found": True,
+            "entity_error_message": demand_brief.get("entity_error_message"),
             "demand_brief": demand_brief,
             "candidate_policies": [],
             "simulation": None,

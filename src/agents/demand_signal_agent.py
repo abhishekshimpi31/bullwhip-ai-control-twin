@@ -47,6 +47,64 @@ VALID_STORES = {"CA_1", "CA_2", "CA_3", "CA_4", "TX_1", "TX_2", "TX_3", "WI_1", 
 VALID_TIERS = {"retail_store", "regional_warehouse", "distributor", "factory"}
 
 
+def _validate_requested_entities(
+    requested: dict | None,
+    scope: dict,
+    feed_df: pd.DataFrame,
+    lang: str = "en",
+) -> tuple[bool, str]:
+    """Verify every requested store, state, category, department, and article exists in feed_df."""
+    req = requested or {}
+    valid_sets = {
+        "cat_id": set(feed_df["cat_id"].unique()),
+        "dept_id": set(feed_df["dept_id"].unique()),
+        "state_id": set(feed_df["state_id"].unique()),
+        "store_id": set(feed_df["store_id"].unique()),
+        "item_id": set(feed_df["item_id"].unique()),
+    }
+    labels_en = {
+        "cat_id": "category",
+        "dept_id": "department",
+        "state_id": "state",
+        "store_id": "store",
+        "item_id": "article",
+    }
+
+    missing_msgs = []
+    for key in ["state_id", "store_id", "cat_id", "dept_id", "item_id"]:
+        raw_val = req.get(key)
+        scoped_val = scope.get(key)
+        check_val = scoped_val or raw_val
+        if check_val is None or str(check_val).strip() == "":
+            continue
+        check_str = str(check_val).strip()
+        # Accept exact match (or uppercase match for M5 codes)
+        if check_str in valid_sets[key] or check_str.upper() in valid_sets[key]:
+            scope[key] = check_str if check_str in valid_sets[key] else check_str.upper()
+        else:
+            missing_msgs.append(f"{labels_en[key]} '{check_str}'")
+
+    if missing_msgs:
+        sample_items = ", ".join(sorted(valid_sets["item_id"])[:5])
+        if lang == "de":
+            msg = (
+                f"Nicht im Datensatz gefunden: {', '.join(missing_msgs)}. "
+                f"Unser Kaggle-M5-Datensatz enthält kodierte Artikel-IDs (z. B. {sample_items}), "
+                f"Bundesstaaten (CA, TX, WI), Filialen (CA_1–CA_4, TX_1–TX_3, WI_1–WI_3) "
+                f"und Abteilungen (FOODS_1–3, HOUSEHOLD_1–2, HOBBIES_1–2)."
+            )
+        else:
+            msg = (
+                f"Not found in our dataset: {', '.join(missing_msgs)}. "
+                f"Our Kaggle M5 dataset uses coded article IDs (140 SKUs, e.g., {sample_items}), "
+                f"States (CA, TX, WI), Stores (CA_1–CA_4, TX_1–TX_3, WI_1–WI_3), "
+                f"and Departments (FOODS_1–3, HOUSEHOLD_1–2, HOBBIES_1–2)."
+            )
+        return False, msg
+
+    return True, ""
+
+
 def _sanitize_scope(raw_scope: dict | None) -> dict:
     """Keep only valid M5 hierarchy scope keys and values."""
     raw = raw_scope or {}
@@ -244,6 +302,26 @@ def run_demand_signal_agent(
             detected_lang = parsed["response_language"]
         elif any(w in user_query.lower() for w in ["nachfrage", "werk", "liefer", "schnee", "filiale", "artikel", "was passiert"]):
             detected_lang = "de"
+
+        # Strict entity existence validation (prevents silent fallback to ALL_NETWORK!)
+        ent_ok, ent_msg = _validate_requested_entities(
+            parsed.get("requested_entities"),
+            final_scope,
+            feed_df,
+            lang=detected_lang,
+        )
+        if not ent_ok:
+            logger.warning("Agent 1 entity validation failed: %s", ent_msg)
+            return {
+                "agent": "Demand & Signal Agent",
+                "input_mode": mode,
+                "parser_source": parser_source,
+                "guardrail_blocked": False,
+                "entity_not_found": True,
+                "entity_error_message": ent_msg,
+                "response_language": detected_lang,
+                "scope": final_scope,
+            }
     else:
         logger.info("Agent 1 running in DASHBOARD mode (scope=%s, preset=%s)", scope, preset_key)
         final_scope = _sanitize_scope(scope)
@@ -281,6 +359,7 @@ def run_demand_signal_agent(
         "input_mode": mode,
         "parser_source": parser_source,
         "guardrail_blocked": False,
+        "entity_not_found": False,
         "response_language": detected_lang,
         "scope": final_scope,
         "scope_meta": scope_meta,

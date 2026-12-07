@@ -16,17 +16,24 @@ STRICT ANTI-HALLUCINATION RULES:
      DO NOT guess one number silently: set "needs_clarification": true, set "sensitivity_delay_range": [3, 5, 7],
      and explain what should be confirmed in "clarification_note" (in the user's language).
 2. Detect the user's input language and set "response_language": "de" for German, or "en" for English.
-3. Only use valid M5 scope values when mentioned:
-   - cat_id: "FOODS", "HOUSEHOLD", "HOBBIES" (e.g., Lebensmittel -> FOODS, Haushalt -> HOUSEHOLD)
-   - dept_id: "FOODS_1", "FOODS_2", "FOODS_3", "HOUSEHOLD_1", "HOUSEHOLD_2", "HOBBIES_1", "HOBBIES_2"
-   - state_id: "CA", "TX", "WI" (Kalifornien -> CA, Texas -> TX, Wisconsin -> WI)
-   - store_id: "CA_1".."CA_4", "TX_1".."TX_3", "WI_1".."WI_3"
-   - item_id: exact M5 article ID if mentioned (e.g., "FOODS_3_664"), else null.
+3. Extract BOTH "requested_entities" (EXACT raw names/IDs the user asked for, EVEN IF invalid or unknown, e.g. article "bread", store "NY_1", state "Florida", department "Electronics") AND "scope" (mapped to valid M5 values ONLY if exact match exists):
+   - Valid cat_id: "FOODS", "HOUSEHOLD", "HOBBIES" (Lebensmittel -> FOODS, Haushalt -> HOUSEHOLD)
+   - Valid dept_id: "FOODS_1", "FOODS_2", "FOODS_3", "HOUSEHOLD_1", "HOUSEHOLD_2", "HOBBIES_1", "HOBBIES_2"
+   - Valid state_id: "CA", "TX", "WI" (Kalifornien -> CA, Texas -> TX, Wisconsin -> WI)
+   - Valid store_id: "CA_1".."CA_4", "TX_1".."TX_3", "WI_1".."WI_3"
+   - Valid item_id: coded M5 article ID like "FOODS_3_664" (M5 has NO plain product names like "bread" or "milk" — put "bread" in requested_entities.item_id and leave scope.item_id as null!).
 4. Valid tier keys for tier_lead_time_delays:
    "retail_store", "regional_warehouse", "distributor", "factory".
 5. Return ONLY valid JSON matching this exact schema:
 {
   "response_language": "en",
+  "requested_entities": {
+    "cat_id": null,
+    "dept_id": null,
+    "state_id": null,
+    "store_id": null,
+    "item_id": null
+  },
   "scope": {
     "cat_id": null,
     "dept_id": null,
