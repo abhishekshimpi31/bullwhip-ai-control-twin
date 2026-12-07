@@ -237,7 +237,7 @@
 
       <div class="scenarios">
         <span class="scenarios-label">Demo Scenario:</span>
-        <button data-scenario="happy" class="scenario-btn">✅ 1. Main Pitch: CA_3 FOODS_3 (+30% &amp; 10d Delay)</button>
+        <button data-scenario="happy" class="scenario-btn">✅ 1. Main Pitch: FOODS_1_026 in CA_3 (+30% &amp; 10d Delay)</button>
         <button data-scenario="missing" class="scenario-btn">🔍 2. Anti-Hallucination: Unknown Article ("bread")</button>
         <button data-scenario="attack" class="scenario-btn">🛡️ 3. Security Block: Prompt Injection Attack</button>
       </div>
@@ -327,7 +327,7 @@
 
     const SCENARIOS = {
       happy: {
-        prompt: '"What if demand for FOODS_3 in CA_3 jumps 30% for 14 days with a 10-day factory delay?"',
+        prompt: '"What if demand for FOODS_1_026 in store CA_3 jumps 30% for 14 days with a 10-day factory delay?. What should we do"',
         stopAt: 5,
         blockedAt: null,
         steps: [
@@ -336,8 +336,8 @@
             status: "Received",
             statusType: "info",
             title: "User Asks in Plain English or German",
-            simple: "A supply chain planner opens the floating AI Copilot bubble and types a real business question in natural language — no SQL, no spreadsheets, no manual sliders needed.",
-            why: '"Anyone on the team — store manager or VP — can test a what-if crisis in plain English or German in seconds."',
+            simple: "A supply chain planner opens the floating AI Copilot bubble and types a real SKU-level crisis question in natural language — no SQL, no spreadsheets, no manual sliders needed.",
+            why: '"Anyone on the team — store manager or VP — can test a what-if crisis for an exact SKU and store in plain English or German in seconds."',
             engine: "Streamlit Copilot",
             calls: "0",
             latency: "< 5 ms",
@@ -347,9 +347,9 @@
             visualData: {
               lang: "English (Auto-detected)",
               mode: "Bot Mode Activated — Manual Sidebar Filters Locked",
-              text: "What if demand for FOODS_3 in CA_3 jumps 30% for 14 days with a 10-day factory delay?"
+              text: "What if demand for FOODS_1_026 in store CA_3 jumps 30% for 14 days with a 10-day factory delay?. What should we do"
             },
-            payload: `{\n  "raw_query": "What if demand for FOODS_3 in CA_3 jumps 30% for 14 days with a 10-day factory delay?",\n  "language": "en",\n  "bot_mode": true\n}`
+            payload: `{\n  "raw_query": "What if demand for FOODS_1_026 in store CA_3 jumps 30% for 14 days with a 10-day factory delay?. What should we do",\n  "language": "en",\n  "bot_mode": true\n}`
           },
           {
             pill: "Stage 2 · 4-Layer Guardrails",
@@ -368,17 +368,17 @@
               { name: "Layer 1 · Length & Secret Redaction", desc: "Under 1,500 chars, no PII/API keys", ok: true },
               { name: "Layer 2 · Prompt Injection Shield (EN/DE)", desc: "No jailbreak or system-override patterns", ok: true },
               { name: "Layer 3 · OpenAI Content Moderation", desc: "Safe & compliant workplace content", ok: true },
-              { name: "Layer 4 · Supply-Chain Domain Gate", desc: "Matched: demand, FOODS_3, CA_3, factory delay", ok: true }
+              { name: "Layer 4 · Supply-Chain Domain Gate", desc: "Matched: demand, FOODS_1_026, CA_3, factory delay", ok: true }
             ],
-            payload: `{\n  "guardrail_passed": true,\n  "blocked_layer": null,\n  "sanitized_query": "What if demand for FOODS_3 in CA_3 jumps 30% for 14 days with a 10-day factory delay?"\n}`
+            payload: `{\n  "guardrail_passed": true,\n  "blocked_layer": null,\n  "sanitized_query": "What if demand for FOODS_1_026 in store CA_3 jumps 30% for 14 days with a 10-day factory delay?. What should we do"\n}`
           },
           {
             pill: "Stage 3 · Agent 1 (Demand & Signal)",
             status: "Entities Verified",
             statusType: "success",
             title: "Parse Numbers, Verify M5 Data & Load XGBoost Forecast",
-            simple: "Agent 1 extracts the exact scope (Store CA_3, Dept FOODS_3), checks that both truly exist in our Kaggle M5 dataset (anti-hallucination gate!), and pulls our CUDA XGBoost 56-day demand forecast (86.2% warehouse accuracy).",
-            why: '"The AI never guesses or invents fake stores — every number is anchored to our verified M5 forecast."',
+            simple: "Agent 1 extracts the exact scope (Article FOODS_1_026 in Store CA_3), verifies both exist in our Kaggle M5 dataset (anti-hallucination gate!), and loads our CUDA XGBoost 56-day forecast (67 units total demand).",
+            why: '"The AI never guesses or invents fake SKUs — every number is anchored to our verified M5 forecast."',
             engine: "gpt-4.1-mini + XGBoost",
             calls: "1",
             latency: "1.1 s",
@@ -387,61 +387,61 @@
             visualType: "agent1",
             visualData: {
               checks: [
+                { label: "Article (SKU): FOODS_1_026", status: "Found (FOODS_1 · Perishable)", ok: true },
                 { label: "Store: CA_3", status: "Found (#1 Revenue Store)", ok: true },
-                { label: "Department: FOODS_3", status: "Found (20 Perishable SKUs)", ok: true },
                 { label: "Shock Parsed", status: "+30% Demand (14d) + 10d Factory Delay", ok: true },
-                { label: "XGBoost Forecast", status: "56-Day Feed Loaded (86.2% Accuracy)", ok: true }
+                { label: "XGBoost Forecast", status: "56-Day Feed Loaded (67.0 Units)", ok: true }
               ]
             },
-            payload: `{\n  "scope": { "store_id": "CA_3", "dept_id": "FOODS_3", "cat_id": "FOODS" },\n  "entity_verified": true,\n  "demand_multiplier": 1.30,\n  "shock_duration_days": 14,\n  "factory_delay_days": 10,\n  "horizon_days": 56\n}`
+            payload: `{\n  "scope": { "store_id": "CA_3", "dept_id": "FOODS_1", "item_id": "FOODS_1_026", "cat_id": "FOODS" },\n  "entity_verified": true,\n  "demand_multiplier": 1.30,\n  "shock_duration_days": 14,\n  "factory_delay_days": 10,\n  "horizon_days": 56\n}`
           },
           {
             pill: "Stage 4 · Agent 2 (Inventory & Planning)",
-            status: "6 Playbooks Built",
+            status: "6 + 2 Fallback Built",
             statusType: "success",
-            title: "Design 6 Product-Aware Playbooks (+ Fallback Loop)",
-            simple: "Agent 2 notices FOODS_3 is perishable (excess stock spoils!). Instead of guessing one setting, it designs 6 tailored strategies — from strict order smoothing to cross-store transfers and rush freight — plus a 2-layer automatic fallback if all 6 fail.",
-            why: '"It treats fresh food differently from durable goods so we do not flood warehouses with food that expires."',
+            title: "Design 6 Perishable Playbooks (+ 2-Layer Fallback)",
+            simple: "Agent 2 sees FOODS_1_026 is perishable food facing a combined +30% surge and 10-day factory delay. It generates 6 tailored playbooks — and arms the automatic fallback loop to synthesize 2 extra crisis policies if Pass 1 cannot hit Tier 1.",
+            why: '"It treats perishable food differently from durable goods and automatically brings in backup plans during severe shocks."',
             engine: "inventory_planning.py",
             calls: "1",
             latency: "0.2 s",
-            visualTitle: "6 Dynamic Mode B Playbooks (Perishable-Aware)",
+            visualTitle: "6 Dynamic Mode B Playbooks + Automatic Fallback",
             visualBadge: "FOODS · Perishable",
             visualType: "agent2",
             visualData: [
-              { name: "1. Stability_Strict_Smooth", desc: "Calm steady orders, zero panic", highlight: true },
+              { name: "1. Stability_Strict_Smooth", desc: "Calm steady orders, zero panic" },
               { name: "2. Balanced_Resilience", desc: "Mid smoothing + moderate safety stock" },
               { name: "3. Hybrid_Stability_FillRate", desc: "Smooth orders + 15% store transfers" },
               { name: "4. FillRate_First_PreBuild", desc: "Pre-build stock before shock hits" },
               { name: "5. Expedite_And_Smooth", desc: "Fast rush trucks + smooth orders" },
-              { name: "6. Crisis_Max_Protection", desc: "Max buffer + overtime + expedite" }
+              { name: "6. Zero_Lost_Sales_Margin_Tradeoff", desc: "99% buffer + 30% transfers + expedite", highlight: true }
             ],
-            payload: `{\n  "product_class": "FOODS (Perishable — spoilage penalty active)",\n  "candidate_playbooks": 6,\n  "priority_hierarchy": ["Tier 1: Ideal Win", "Tier 2: Calm Factory", "Tier 3: Revenue-First"],\n  "fallback_loop_armed": true\n}`
+            payload: `{\n  "product_class": "FOODS (Perishable — spoilage penalty active)",\n  "pass_1_playbooks": 6,\n  "fallback_loop_triggered": true,\n  "total_evaluated_policies": 8\n}`
           },
           {
             pill: "Stage 5 · Agent 3 (4-Tier Beer Game Twin)",
-            status: "56-Day Sim Complete",
+            status: "8 Policies Tested",
             statusType: "success",
-            title: "Stress-Test All 6 Playbooks on the 4-Tier Digital Twin",
-            simple: "Agent 3 runs a 100% deterministic 56-day Beer Game simulation (Retail Store → Warehouse → Distributor → Factory). It compares Mode A (traditional siloed panic) against all 6 AI playbooks and crowns the mathematical winner.",
-            why: '"Zero LLM math hallucination — real supply chain physics proves the winner before a single truck rolls."',
+            title: "Stress-Test All 8 Policies on the 4-Tier Digital Twin",
+            simple: "Agent 3 runs a 100% deterministic 56-day Beer Game simulation (Retail Store → Warehouse → Distributor → Factory). Pass 1 triggers the Fallback Loop (+2 plans), evaluates 8 total policies, and picks Zero_Lost_Sales_Margin_Tradeoff as the verified winner.",
+            why: '"Zero LLM math hallucination — real supply chain physics proves the winner and shows the exact fill-rate vs. cost trade-off."',
             engine: "digital_twin.py (56d)",
             calls: "1",
             latency: "0.4 s",
-            visualTitle: "Mode A (Siloed Panic) vs. Mode B Winner (AI Control Twin)",
-            visualBadge: "Tier 1 — Ideal Win",
+            visualTitle: "Mode A (Siloed) vs. Mode B Winner (AI Control Twin)",
+            visualBadge: "Tier 2 · Fallback Verified",
             visualType: "agent3",
             visualData: {
               tiers: [
-                { name: "Retail Store", modeA: 1.83, modeB: 0.24, max: 7.0 },
-                { name: "Regional Warehouse", modeA: 3.12, modeB: 0.14, max: 7.0 },
-                { name: "Distributor", modeA: 4.95, modeB: 0.09, max: 7.0 },
-                { name: "Factory (Upstream)", modeA: 6.58, modeB: 0.05, max: 7.0 }
+                { name: "Retail Store Bullwhip", modeA: 0.44, modeB: 0.24, max: 3.0 },
+                { name: "Regional Warehouse", modeA: 0.48, modeB: 0.63, max: 3.0 },
+                { name: "Distributor", modeA: 0.51, modeB: 2.65, max: 3.0 },
+                { name: "Factory (Upstream)", modeA: 0.39, modeB: 0.36, max: 3.0 }
               ],
-              winner: "Stability_Strict_Smooth",
-              peakDrop: "Factory Peak: 103.8 → 57.7 units/day (-44.4%)"
+              winner: "Zero_Lost_Sales_Margin_Tradeoff",
+              peakDrop: "Fill Rate: 70.15% → 90.12% (+19.97 pts) · Lost Revenue Saved: $93.40"
             },
-            payload: `{\n  "winner_policy": "Stability_Strict_Smooth",\n  "tier": "Tier 1 — Ideal Win",\n  "factory_bullwhip": { "mode_a": 6.58, "mode_b": 0.05, "change": "-99.2%" },\n  "overtime_usd": { "mode_a": 385.05, "mode_b": 0.10 },\n  "spoilage_usd": { "mode_a": 33.46, "mode_b": 0.00 }\n}`
+            payload: `{\n  "winner_policy": "Zero_Lost_Sales_Margin_Tradeoff",\n  "tier": "Tier 2 — Stability-First",\n  "fallback_triggered": true,\n  "fill_rate_pct": { "mode_a": 70.15, "mode_b": 90.12, "gain": "+19.97 pts" },\n  "factory_bullwhip": { "mode_a": 0.39, "mode_b": 0.36, "change": "-6.3%" },\n  "net_profit_usd": { "mode_a": -53.73, "mode_b": -39.73, "gain": "+$14.00" }\n}`
           },
           {
             pill: "Stage 6 · Agent 4 (Executive Advisor)",
@@ -449,23 +449,23 @@
             statusType: "success",
             title: "Executive S&OP Brief, P&L Impact & Live Dashboard",
             simple: "Agent 4 translates the winning numbers into a crisp 5-part executive brief (in English or German, temperature=0.0), logs the full trace to LangSmith, and updates the live Control Tower KPIs automatically.",
-            why: '"In under 4 seconds, executives get a boardroom-ready decision that cuts Bullwhip 99.2% and boosts Net Profit +84%."',
+            why: '"In under 4 seconds, executives get a boardroom-ready decision that lifts shelf availability +20 pts, recovers $93.40 in lost sales, and improves Net Profit by +$14.00."',
             engine: "gpt-4.1 (temp=0.0)",
             calls: "2 (Total)",
             latency: "1.9 s",
-            visualTitle: "Live Control Tower Results (CA_3 · FOODS_3 · 56d)",
+            visualTitle: "Live Control Tower Results (CA_3 · FOODS_1_026 · 56d)",
             visualBadge: "P&L Verified",
             visualType: "agent4",
             visualData: {
               kpis: [
-                { label: "Factory Bullwhip", val: "0.05x", delta: "↓ -99.2% vs Mode A (6.58x)" },
-                { label: "Customer Fill Rate", val: "100.0%", delta: "↑ $4,388.94 Revenue Protected" },
-                { label: "Supply Chain Cost", val: "$567.30", delta: "↓ -40.3% Saved ($382.31)" },
-                { label: "Net Profit (56d)", val: "$837.16", delta: "↑ +84.0% (+8.71 pts Margin)" }
+                { label: "Customer Fill Rate", val: "90.12%", delta: "↑ +19.97 pts vs Mode A (70.15%)" },
+                { label: "Lost Sales Recovered", val: "$93.40", delta: "↑ Revenue $328.06 → $421.46" },
+                { label: "Factory Bullwhip", val: "0.36x", delta: "↓ -6.3% vs Mode A (0.39x)" },
+                { label: "Net Profit Lift (56d)", val: "+$14.00", delta: "↑ Margin +6.95 pts (-16.4% → -9.4%)" }
               ],
-              brief: "Activate Stability_Strict_Smooth immediately for CA_3 FOODS_3. Smooth factory orders to cap peak at 57.7 u/day, eliminating $385 in overtime and $33 in food spoilage while protecting 100% shelf availability."
+              brief: "Activate Zero_Lost_Sales_Margin_Tradeoff for FOODS_1_026 in CA_3 (4.5d pre-build buffer, 30% cross-store transfers, expedited freight). Lifts fill rate from 70.2% to 90.1%, recovers $93.40 in lost sales, keeps factory Bullwhip calm at 0.36x, and improves net profit by +$14.00."
             },
-            payload: `{\n  "status": "SUCCESS",\n  "dashboard_synced": true,\n  "langsmith_logged": true,\n  "net_profit_lift": "+$382.31 (+84.0%)",\n  "recommendation": "Activate Stability_Strict_Smooth for CA_3 FOODS_3"\n}`
+            payload: `{\n  "status": "SUCCESS",\n  "dashboard_synced": true,\n  "langsmith_logged": true,\n  "fill_rate_lift": "+19.97 pts (70.15% -> 90.12%)",\n  "net_profit_lift": "+$14.00 (+6.95 pts margin)",\n  "recommendation": "Activate Zero_Lost_Sales_Margin_Tradeoff for FOODS_1_026 in CA_3"\n}`
           }
         ]
       },
