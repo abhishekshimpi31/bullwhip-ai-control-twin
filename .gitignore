@@ -1,4 +1,4 @@
-# Python
+# === Python ===
 __pycache__/
 *.py[cod]
 *$py.class
@@ -9,53 +9,61 @@ build/
 .eggs/
 .pytest_cache/
 .mypy_cache/
-*.ipynb
 
-# Virtual Environments
+# === Virtual Environments ===
 venv/
 .venv/
 env/
 ENV/
 bullwhipproject/
 
-# Environment variables & secrets
+# === Environment Variables & Secrets ===
 .env
 .env.*
+!.env.example
 
-# Jupyter
+# === Jupyter Notebooks (large exploratory files) ===
 .ipynb_checkpoints/
 *.ipynb
 
-# Spark & Hadoop artifacts
+# === Spark & Hadoop Artifacts ===
 spark-warehouse/
 metastore_db/
 derby.log
 *.crc
 
-# MLflow & saved models
+# === MLflow & Saved Models ===
 mlruns/
 mlartifacts/
 models/
 
-# Large datasets & generated artifacts
-data/raw/
-data/rawdata/
-data/processed/
-*.parquet
-outputs/
+# === Logs ===
 logs/
 
-# IDE & OS files
+# === Raw & Heavy Processed Data (Git-Ignored) ===
+data/raw/
+data/rawdata/
+data/processed/*
+# Whitelist ONLY the ~1.06 MB serving artifacts so `git clone` -> `streamlit run app_executive.py` works out of the box
+!data/processed/digital_twin_demand_feed.parquet
+!data/processed/sku_risk_profile.parquet
+
+# === Outputs (Ignore heavy plots/exports, whitelist 2.2 KB Phase 1 headline CSVs) ===
+outputs/*
+!outputs/eda_csv/
+outputs/eda_csv/*
+!outputs/eda_csv/model_test_headline_overall.csv
+!outputs/eda_csv/model_test_headline_by_dept.csv
+!outputs/eda_csv/model_test_headline_by_cat.csv
+
+# === IDE & OS Files ===
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
 desktop.ini
 
-# Files
+# === Local Scratch / Reference Notes ===
 hackathon_project_blueprint.md
 The Challenge Breaking the Bullwhip_additional info.txt
 Untitled document.docx
-
-# Data Files
-data/rawdata/

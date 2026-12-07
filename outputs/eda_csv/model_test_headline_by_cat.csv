@@ -1,0 +1,4 @@
+cat_id,num_articles,actual_units,forecast_units,forecast_bias_pct,pooled_daily_wmape_pct,trend_daily_wmape_pct,pooled_weekly_wmape_pct,trend_weekly_wmape_pct,network_weekly_wmape_pct,trend_network_weekly_wmape_pct,weekly_wmape_improvement_pts,rmse,mae,diag_avg_article_daily_wmape_pct,diag_median_article_weekly_wmape_pct
+FOODS,60,27515.0,27023.68,-1.7856,74.3264,76.8966,29.7233,36.0986,13.8497,17.5119,6.3753,2.3191,1.2173,96.7978,36.8259
+HOUSEHOLD,40,8300.0,8393.02,1.1207,85.4651,86.6609,32.0977,33.7831,10.9169,11.9372,1.6854,1.0387,0.6334,126.7794,43.4805
+HOBBIES,40,6857.0,6405.78,-6.5805,102.3599,102.5277,41.9252,42.7556,16.8299,16.8207,0.8304,1.4352,0.6267,141.4076,65.397

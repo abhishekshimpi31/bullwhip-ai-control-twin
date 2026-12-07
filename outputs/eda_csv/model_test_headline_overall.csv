@@ -1,0 +1,2 @@
+actual_units,forecast_units,forecast_bias_pct,pooled_daily_wmape_pct,trend_daily_wmape_pct,pooled_weekly_wmape_pct,trend_weekly_wmape_pct,network_weekly_wmape_pct,trend_network_weekly_wmape_pct,weekly_wmape_improvement_pts,rmse,mae,group,num_articles,diag_avg_article_daily_wmape_pct,diag_median_article_weekly_wmape_pct
+42672.0,41822.48,-1.9908,80.9977,82.9145,32.1459,36.718,13.7582,16.3165,4.5721,1.7893,0.8817,OVERALL,140,118.1096,43.9184
