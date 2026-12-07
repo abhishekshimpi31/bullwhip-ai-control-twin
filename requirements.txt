@@ -23,3 +23,6 @@ openai
 google-genai
 langsmith
 python-dotenv
+
+# Testing
+pytest

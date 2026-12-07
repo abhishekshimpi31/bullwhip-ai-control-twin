@@ -149,13 +149,26 @@ def _deterministic_parse_query(user_query: str) -> dict:
     q_lower = user_query.lower()
 
     scope = {}
+    requested_entities = {}
     item_match = re.search(r"\b((?:FOODS|HOUSEHOLD|HOBBIES)_[123]_\d{3})\b", q_upper)
     if item_match:
         scope["item_id"] = item_match.group(1)
+    else:
+        art_req = re.search(
+            r"\b(?:article|item|sku|product|artikel)\s+(?:name|named|called|id)?\s*[:=]?\s*['\"]?([a-zA-Z0-9_\-]+)['\"]?",
+            user_query,
+            flags=re.IGNORECASE,
+        )
+        if art_req and art_req.group(1).lower() not in {"for", "in", "of", "the", "all", "is", "are"}:
+            requested_entities["item_id"] = art_req.group(1)
     for s in VALID_STORES:
         if s in q_upper:
             scope["store_id"] = s
             break
+    if "store_id" not in scope:
+        st_req = re.search(r"\b(?:store|filiale)\s+([A-Z]{2}_\d+)\b", q_upper)
+        if st_req:
+            requested_entities["store_id"] = st_req.group(1)
     for d in VALID_DEPTS:
         if d in q_upper:
             scope["dept_id"] = d
@@ -206,6 +219,7 @@ def _deterministic_parse_query(user_query: str) -> dict:
     vague_weather = any(w in q_lower for w in ["snow", "storm", "strike", "flood", "hurricane"]) and delay_days == 0
     return {
         "scope": scope,
+        "requested_entities": requested_entities,
         "shock_cfg": {
             "label": "Parsed Query Scenario",
             "demand_multiplier": demand_mult,
