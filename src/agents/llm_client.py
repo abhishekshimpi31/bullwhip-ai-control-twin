@@ -66,33 +66,34 @@ def _call_with_model_fallback(
     contents: str,
     gen_config,
 ):
-    """Execute Gemini generate_content and auto-fallback to DEFAULT_GEMINI_MODEL on 404."""
-    try:
-        return client.models.generate_content(
-            model=model_name,
-            contents=contents,
-            config=gen_config,
-        ), model_name
-    except Exception as exc:
-        if "404" in str(exc) and model_name != config.DEFAULT_GEMINI_MODEL:
-            logger.warning(
-                "Model '%s' unavailable (404); retrying with '%s'.",
-                model_name,
-                config.DEFAULT_GEMINI_MODEL,
-            )
+    """Try primary model and cleanly fall back across GEMINI_FALLBACK_MODELS on 404/429/503."""
+    candidates = [model_name] + [m for m in config.GEMINI_FALLBACK_MODELS if m != model_name]
+    last_exc = None
+    for idx, candidate in enumerate(candidates):
+        try:
             resp = client.models.generate_content(
-                model=config.DEFAULT_GEMINI_MODEL,
+                model=candidate,
                 contents=contents,
                 config=gen_config,
             )
-            return resp, config.DEFAULT_GEMINI_MODEL
-        raise
+            return resp, candidate
+        except Exception as exc:
+            last_exc = exc
+            if idx < len(candidates) - 1:
+                logger.warning(
+                    "Model '%s' unavailable (%s); trying fallback '%s'.",
+                    candidate,
+                    str(exc)[:90],
+                    candidates[idx + 1],
+                )
+    raise last_exc
 
 
 def call_gemini_text(
     system_prompt: str,
     user_prompt: str,
     temperature: float = config.GEMINI_TEMPERATURE,
+    model_override: str | None = None,
 ) -> str | None:
     """Call Google AI Studio Gemini model and return text, or None on missing key/error."""
     api_key = get_api_key()
@@ -104,8 +105,11 @@ def call_gemini_text(
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
-        model_name = get_model_name()
+        client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=config.GEMINI_TIMEOUT_MS),
+        )
+        model_name = model_override or get_model_name()
         gen_config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             temperature=temperature,
@@ -123,6 +127,7 @@ def call_gemini_json(
     system_prompt: str,
     user_prompt: str,
     temperature: float = config.GEMINI_TEMPERATURE,
+    model_override: str | None = None,
 ) -> dict | None:
     """Call Gemini requesting structured JSON output and parse into a Python dict."""
     api_key = get_api_key()
@@ -134,8 +139,11 @@ def call_gemini_json(
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=api_key)
-        model_name = get_model_name()
+        client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=config.GEMINI_TIMEOUT_MS),
+        )
+        model_name = model_override or get_model_name()
         gen_config = types.GenerateContentConfig(
             system_instruction=system_prompt,
             temperature=temperature,

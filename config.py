@@ -177,6 +177,9 @@ LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 # === Google AI Studio (Gemini) Settings ===
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
-GEMINI_TEMPERATURE = 0.1
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
+ADVISOR_GEMINI_MODEL = "gemini-3.5-flash"
+GEMINI_FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+GEMINI_TIMEOUT_MS = 15000
+GEMINI_TEMPERATURE = 0.15
 DEFAULT_SHOCK_START_DAY = 15

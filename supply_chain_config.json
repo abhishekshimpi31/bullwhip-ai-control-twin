@@ -42,8 +42,8 @@
       "storage_capacity_days_of_cover": 50,
       "overflow_holding_penalty_multiplier": 1.8,
       "initial_days_of_cover": 5.0,
-      "order_review_cycle_days": 2,
-      "moq_days_of_demand": 2,
+      "order_review_cycle_days": 1,
+      "moq_days_of_demand": 1,
       "backorder_allowed": true,
       "backorder_daily_penalty_pct_of_price": 0.005,
       "regular_capacity_multiplier": 999.0,
@@ -62,8 +62,8 @@
       "storage_capacity_days_of_cover": 42,
       "overflow_holding_penalty_multiplier": 1.8,
       "initial_days_of_cover": 6.0,
-      "order_review_cycle_days": 3,
-      "moq_days_of_demand": 3,
+      "order_review_cycle_days": 1,
+      "moq_days_of_demand": 1,
       "backorder_allowed": true,
       "backorder_daily_penalty_pct_of_price": 0.004,
       "regular_capacity_multiplier": 999.0,
@@ -82,12 +82,12 @@
       "storage_capacity_days_of_cover": 35,
       "overflow_holding_penalty_multiplier": 1.7,
       "initial_days_of_cover": 6.5,
-      "order_review_cycle_days": 4,
-      "moq_days_of_demand": 4,
+      "order_review_cycle_days": 1,
+      "moq_days_of_demand": 1,
       "backorder_allowed": true,
       "backorder_daily_penalty_pct_of_price": 0.003,
-      "regular_capacity_multiplier": 1.15,
-      "overtime_capacity_multiplier": 1.45,
+      "regular_capacity_multiplier": 1.25,
+      "overtime_capacity_multiplier": 2.25,
       "overtime_cost_premium_pct": 0.35,
       "idle_capacity_penalty_pct_of_cogs": 0.08
     }
@@ -110,11 +110,11 @@
     }
   },
   "mode_a_siloed_behavior": {
-    "order_ema_alpha": 0.35,
-    "panic_safety_stock_multiplier": 1.5,
-    "shortage_gaming_inflation_factor": 0.15,
-    "order_batching_enabled": true,
-    "inventory_adjustment_gain": 0.55
+    "order_ema_alpha": 0.28,
+    "panic_safety_stock_multiplier": 1.45,
+    "shortage_gaming_inflation_factor": 0.25,
+    "order_batching_enabled": false,
+    "inventory_adjustment_gain": 0.28
   },
   "mode_b_default_policy": {
     "policy_name": "Balanced_AI_Coordinated",

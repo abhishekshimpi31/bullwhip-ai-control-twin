@@ -57,6 +57,9 @@ C:\Users\DELL\Python_enviroment\bullwhipproject\Scripts\Activate.ps1
 
 # Install dependencies
 pip install -r requirements.txt
+
+# Launch the interactive AI Control Twin dashboard
+streamlit run app.py
 ```
 
 ## 5. Project Progress
@@ -67,5 +70,5 @@ pip install -r requirements.txt
 - [x] Phase 1: `src/demand_forecasting/feature_engineering/features.py` — Chronological Train/Val/Test split + leakage-free Train features (`2,122,022` rows × `52` cols, including `event_name`, `event_in_10_days`, trend/residuals, lags, and Train-fitted `StringIndexer`)
 - [x] Phase 1: `src/demand_forecasting/model_training/train_model.py` & `evaluate_model.py` — Trained CUDA `XGB_Lean_Model` (**32.15%** store-SKU Weekly WMAPE vs `36.72%` trend, **13.76%** Network Weekly WMAPE, **-1.99%** Forecast Bias) & exported 56-day `digital_twin_demand_feed.parquet` + `sku_risk_profile.parquet` for Phase 2
 - [x] Phase 2: `supply_chain_config.json` & `src/digital_twin.py` — Built 4-tier asymmetric Beer Game Digital Twin with full P&L, Bullwhip Ratios, spoilage, overtime, transfers, and 3-tier priority classification (verified Mode A vs. Mode B across 3 scenarios)
-- [ ] Phase 2: `src/agents/` & `src/prompts/` — 4-Agent closed-loop negotiation & fallback system
-- [ ] Phase 3: Streamlit Dashboard (`app.py`)
+- [x] Phase 2: `src/agents/` & `src/prompts/` — Built all 4 dual-mode AI Agents (`demand_signal_agent`, `inventory_planning_agent`, `simulation_agent`, `coordinating_agent`) + `llm_client.py` (Google AI Studio `gemini-3.5-flash-lite` + deterministic fallback) and verified end-to-end `run_control_tower(...)`
+- [x] Phase 3: `app.py` — Built and verified interactive dual-mode Streamlit Control Tower dashboard (Dashboard controls + Gemini Chatbot, Mode A vs. Mode B Bullwhip & P&L charts, 4-tier deep dive, and Phase 1 forecast accuracy)

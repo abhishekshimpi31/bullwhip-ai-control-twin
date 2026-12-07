@@ -1,0 +1,737 @@
+"""Phase 3: Bullwhip AI Control Twin — Interactive Streamlit Dashboard.
+
+Dual-mode executive & operational interface connecting:
+- Phase 1: Kaggle M5 Demand Forecasting (CUDA XGB_Lean_Model, Weekly WMAPE & Bias)
+- Phase 2: 4-Tier Asymmetric Beer Game Digital Twin + 4 Collaborating AI Agents
+  (Demand & Signal, Inventory & Planning, Simulation, Coordinating)
+
+Supports BOTH:
+1. Dashboard Controls (structured scope, disruption presets/sliders, custom policy)
+2. AI Control Tower Chatbot (natural-language queries via Google AI Studio Gemini
+   with anti-hallucination sensitivity sweeps and graceful deterministic fallback)
+"""
+
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+import config
+from src.agents.coordinating_agent import run_control_tower
+from src.agents.llm_client import get_model_name, is_llm_available
+from src.digital_twin import TIER_ORDER, load_supply_chain_config, load_twin_inputs
+from src.logger import get_logger
+
+
+logger = get_logger("app")
+
+st.set_page_config(
+    page_title="Bullwhip AI Control Twin",
+    page_icon=":material/hub:",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+@st.cache_data(ttl=3600)
+def get_cached_twin_data() -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """Load 56-day demand feed, 140-SKU risk profile, and supply_chain_config.json once."""
+    feed_df, risk_df = load_twin_inputs()
+    sc_config = load_supply_chain_config()
+    return feed_df, risk_df, sc_config
+
+
+@st.cache_data(ttl=3600)
+def get_cached_phase1_tables() -> dict[str, pd.DataFrame]:
+    """Load Phase 1 headline evaluation CSVs for the Forecasting & SKU Risk tab."""
+    files = {
+        "overall": config.EDA_CSV_DIR / "model_test_headline_overall.csv",
+        "by_cat": config.EDA_CSV_DIR / "model_test_headline_by_cat.csv",
+        "by_dept": config.EDA_CSV_DIR / "model_test_headline_by_dept.csv",
+        "daily_test": config.EDA_CSV_DIR / "model_test_daily_actual_vs_forecast.csv",
+    }
+    tables = {}
+    for key, path in files.items():
+        if path.exists():
+            tables[key] = pd.read_csv(path)
+    return tables
+
+
+def _build_bullwhip_wave_chart(trace_a: pd.DataFrame, trace_b: pd.DataFrame, best_name: str) -> go.Figure:
+    """Plot POS Demand vs. Mode A Factory panic swings vs. Mode B smoothed production."""
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=trace_a["date"],
+            y=trace_a["pos_demand"],
+            name="End-Customer POS Demand",
+            line=dict(color="#1f77b4", width=2, dash="dot"),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=trace_a["date"],
+            y=trace_a["factory_order"],
+            name="Mode A: Traditional Siloed Factory Orders",
+            line=dict(color="#d62728", width=2.5),
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=trace_b["date"],
+            y=trace_b["factory_order"],
+            name=f"Mode B ({best_name}): AI-Coordinated Factory Orders",
+            line=dict(color="#2ca02c", width=3),
+        )
+    )
+    fig.update_layout(
+        title="Bullwhip Effect Wave — POS Demand vs. Factory Orders (56-Day M5 Horizon)",
+        xaxis_title="Date",
+        yaxis_title="Daily Units",
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        margin=dict(l=20, r=20, t=60, b=20),
+    )
+    return fig
+
+
+def _build_bullwhip_ladder_chart(mode_a_kpis: dict, mode_b_kpis: dict) -> go.Figure:
+    """Bar chart comparing Bullwhip Ratio across all 4 tiers (Mode A vs. Mode B)."""
+    tiers = ["Retail Store", "Regional Warehouse", "Distributor", "Factory"]
+    a_vals = [
+        mode_a_kpis["retail_bullwhip"],
+        mode_a_kpis["warehouse_bullwhip"],
+        mode_a_kpis["distributor_bullwhip"],
+        mode_a_kpis["factory_bullwhip"],
+    ]
+    b_vals = [
+        mode_b_kpis["retail_bullwhip"],
+        mode_b_kpis["warehouse_bullwhip"],
+        mode_b_kpis["distributor_bullwhip"],
+        mode_b_kpis["factory_bullwhip"],
+    ]
+    fig = go.Figure(
+        data=[
+            go.Bar(name="Mode A (Traditional Siloed)", x=tiers, y=a_vals, marker_color="#d62728"),
+            go.Bar(name="Mode B (AI-Coordinated)", x=tiers, y=b_vals, marker_color="#2ca02c"),
+        ]
+    )
+    fig.add_hline(y=1.5, line_dash="dash", line_color="#ff7f0e", annotation_text="Tier 1 Target (1.5x)")
+    fig.update_layout(
+        title="4-Tier Bullwhip Amplification Ladder (Var(Orders) / Var(POS Demand))",
+        yaxis_title="Bullwhip Ratio (x)",
+        barmode="group",
+        margin=dict(l=20, r=20, t=55, b=20),
+    )
+    return fig
+
+
+def _build_cost_breakdown_chart(mode_a_kpis: dict, mode_b_kpis: dict) -> go.Figure:
+    """Grouped bar chart comparing supply-chain cost components & lost revenue."""
+    components = [
+        ("Lost Revenue", "lost_revenue_usd"),
+        ("Holding Cost", "holding_cost_usd"),
+        ("Spoilage", "spoilage_cost_usd"),
+        ("Freight / Expedite", "freight_cost_usd"),
+        ("Transfers", "transfer_cost_usd"),
+        ("Factory Overtime", "overtime_cost_usd"),
+        ("Backorder Penalty", "backorder_penalty_usd"),
+    ]
+    labels = [c[0] for c in components]
+    a_vals = [mode_a_kpis.get(c[1], 0.0) for c in components]
+    b_vals = [mode_b_kpis.get(c[1], 0.0) for c in components]
+    fig = go.Figure(
+        data=[
+            go.Bar(name="Mode A (Traditional Siloed)", x=labels, y=a_vals, marker_color="#d62728"),
+            go.Bar(name="Mode B (AI-Coordinated)", x=labels, y=b_vals, marker_color="#2ca02c"),
+        ]
+    )
+    fig.update_layout(
+        title="Supply Chain Cost & Lost Revenue Breakdown ($)",
+        yaxis_title="USD ($)",
+        barmode="group",
+        margin=dict(l=20, r=20, t=55, b=20),
+    )
+    return fig
+
+
+def _build_tier_deep_dive_chart(trace_a: pd.DataFrame, trace_b: pd.DataFrame, tier_key: str, tier_label: str) -> go.Figure:
+    """Compare Mode A vs. Mode B inventory and order trajectories for a selected tier."""
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(x=trace_a["date"], y=trace_a[f"{tier_key}_inv"], name="Mode A Inventory", line=dict(color="#d62728", dash="dash"))
+    )
+    fig.add_trace(
+        go.Scatter(x=trace_b["date"], y=trace_b[f"{tier_key}_inv"], name="Mode B Inventory", line=dict(color="#2ca02c", width=2.5))
+    )
+    fig.add_trace(
+        go.Scatter(x=trace_a["date"], y=trace_a[f"{tier_key}_order"], name="Mode A Orders", line=dict(color="#ff7f0e", width=1.5))
+    )
+    fig.add_trace(
+        go.Scatter(x=trace_b["date"], y=trace_b[f"{tier_key}_order"], name="Mode B Orders", line=dict(color="#1f77b4", width=2))
+    )
+    fig.update_layout(
+        title=f"{tier_label} — Daily Inventory & Order Trajectory (Mode A vs. Mode B)",
+        xaxis_title="Date",
+        yaxis_title="Units",
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+        margin=dict(l=20, r=20, t=60, b=20),
+    )
+    return fig
+
+
+# === Initialize Cached Data & Session State ===
+feed_df, risk_df, sc_config = get_cached_twin_data()
+phase1_tables = get_cached_phase1_tables()
+llm_ready = is_llm_available()
+
+if "ct_result" not in st.session_state:
+    st.session_state["ct_result"] = None
+if "last_chat_query" not in st.session_state:
+    st.session_state["last_chat_query"] = ""
+
+# === Header ===
+st.title(":material/hub: Bullwhip AI Control Twin")
+st.caption(
+    "Predictive Demand Forecasting (Kaggle M5 + CUDA XGBoost) · 4-Tier Asymmetric Beer Game Digital Twin · "
+    "4 Collaborating Supply Chain AI Agents"
+)
+
+input_mode = st.segmented_control(
+    "Control interface mode",
+    options=["Dashboard controls", "AI Control Tower chatbot"],
+    default="Dashboard controls",
+    label_visibility="collapsed",
+)
+
+# === Sidebar Configuration (Always Visible & Interactive) ===
+with st.sidebar:
+    st.header(":material/tune: Scenario & network controls")
+    if llm_ready:
+        st.success(f"Gemini Advisor ready (`{config.ADVISOR_GEMINI_MODEL}`)", icon=":material/check_circle:")
+    else:
+        st.info("Running in deterministic offline mode (set `GEMINI_API_KEY` in `.env` for LLM).", icon=":material/info:")
+
+    use_llm = st.toggle(
+        "Enable AI Advisor brief & fallback",
+        value=llm_ready,
+        help="Turns on Google Gemini (gemini-2.5-pro with Flash fallback) to write plain-English recommendations and propose backup plans if initial policies struggle. Turn OFF for instant offline mode.",
+    )
+
+    st.divider()
+    st.subheader("1. Supply chain scope")
+    cat_opt = st.selectbox(
+        "Category",
+        ["ALL", "FOODS", "HOUSEHOLD", "HOBBIES"],
+        index=1,
+        help="Filter by M5 product category. FOODS is perishable (excess stock spoils faster); HOUSEHOLD & HOBBIES are durable.",
+    )
+    dept_choices = ["ALL"] + sorted(
+        feed_df["dept_id"].unique().tolist()
+        if cat_opt == "ALL"
+        else feed_df.loc[feed_df["cat_id"] == cat_opt, "dept_id"].unique().tolist()
+    )
+    dept_default = dept_choices.index("FOODS_3") if "FOODS_3" in dept_choices else 0
+    dept_opt = st.selectbox(
+        "Department",
+        dept_choices,
+        index=dept_default,
+        help="Drill into a specific M5 department (20 stratified SKUs each) or select ALL to simulate the entire category.",
+    )
+
+    state_opt = st.selectbox(
+        "State",
+        ["ALL", "CA", "TX", "WI"],
+        index=0,
+        help="Filter by US state (California, Texas, or Wisconsin) to test regional weather or freight shocks.",
+    )
+    store_choices = ["ALL"] + sorted(
+        feed_df["store_id"].unique().tolist()
+        if state_opt == "ALL"
+        else feed_df.loc[feed_df["state_id"] == state_opt, "store_id"].unique().tolist()
+    )
+    store_opt = st.selectbox(
+        "Store",
+        store_choices,
+        index=0,
+        help="Inspect a single store (e.g. CA_3, highest revenue) or ALL stores combined.",
+    )
+
+    selected_scope = {}
+    if cat_opt != "ALL":
+        selected_scope["cat_id"] = cat_opt
+    if dept_opt != "ALL":
+        selected_scope["dept_id"] = dept_opt
+    if state_opt != "ALL":
+        selected_scope["state_id"] = state_opt
+    if store_opt != "ALL":
+        selected_scope["store_id"] = store_opt
+
+    st.divider()
+    st.subheader("2. External disruption scenario")
+    presets = sc_config["external_shock_presets"]
+    preset_keys = list(presets.keys())
+    preset_labels = {k: presets[k]["label"] for k in preset_keys}
+    selected_preset = st.selectbox(
+        "Disruption preset",
+        options=preset_keys,
+        index=preset_keys.index("combined_crisis"),
+        format_func=lambda k: preset_labels[k],
+        help="Pre-configured real-world disruptions (demand surge, weather delay, freight shortage, trade tariff, or combined crisis).",
+    )
+
+    customize_shock = st.toggle(
+        "Customize disruption sliders",
+        value=False,
+        help="Turn ON to manually adjust demand surge %, lead-time delays, truck capacity, and tariff rates.",
+    )
+    base_shock = presets[selected_preset]
+    custom_shock_cfg = None
+    if customize_shock:
+        d_mult = st.slider(
+            "Demand multiplier",
+            0.70,
+            2.00,
+            float(base_shock["demand_multiplier"]),
+            0.05,
+            help="Multiplies daily customer demand during the shock window (e.g. 1.30 = +30% surge). Higher -> greater stockout risk & stronger Mode A Bullwhip spike; Lower -> excess inventory risk.",
+        )
+        s_start = st.slider(
+            "Shock start day (1–56)",
+            5,
+            40,
+            int(base_shock["shock_start_day"]),
+            1,
+            help="Which day of the 56-day simulation the disruption begins (Days 1–14 are normally steady-state warm-up).",
+        )
+        s_dur = st.slider(
+            "Shock duration (days)",
+            0,
+            35,
+            int(base_shock["shock_duration_days"]),
+            1,
+            help="How many consecutive days the demand surge or delay lasts. Longer duration -> deeper inventory drain and stronger Bullwhip recovery wave.",
+        )
+        ret_delay = st.slider(
+            "Last-mile delay: Warehouse → Store (days)",
+            0,
+            10,
+            int(base_shock["tier_lead_time_delays"].get("retail_store", 0)),
+            1,
+            help="Extra transit days from Regional Warehouse to Retail Store (e.g. snowstorm/road closure). Higher -> immediate store shelf stockouts & lost sales.",
+        )
+        dist_delay = st.slider(
+            "Mid-mile delay: Factory → Distributor (days)",
+            0,
+            15,
+            int(base_shock["tier_lead_time_delays"].get("distributor", 0)),
+            1,
+            help="Extra shipping days between Factory and Distributor (e.g. port congestion). Higher -> upstream backorders & stronger Bullwhip amplification.",
+        )
+        fac_delay = st.slider(
+            "Factory production delay (days)",
+            0,
+            21,
+            int(base_shock["tier_lead_time_delays"].get("factory", 0)),
+            1,
+            help="Extra manufacturing/raw-material lead time at the Factory. Higher -> longer recovery lag and much larger panic ordering in Mode A.",
+        )
+        t_cap = st.slider(
+            "Transport capacity ratio",
+            0.40,
+            1.00,
+            float(base_shock["transport_capacity_ratio"]),
+            0.05,
+            help="Share of normal truck/freight capacity available (e.g. 0.70 = 30% driver shortage). Lower -> bottlenecked shipments, higher backorders, and Mode A shortage gaming.",
+        )
+        tariff = st.slider(
+            "Tariff / COGS increase (%)",
+            0,
+            25,
+            int(round(float(base_shock["tariff_cogs_increase_pct"]) * 100)),
+            1,
+            help="Extra import tariff or raw-material cost increase during the shock. Higher -> directly compresses Net Profit Margin (%) without changing unit volume.",
+        )
+        delays_dict = {}
+        if ret_delay > 0:
+            delays_dict["retail_store"] = ret_delay
+        if dist_delay > 0:
+            delays_dict["distributor"] = dist_delay
+        if fac_delay > 0:
+            delays_dict["factory"] = fac_delay
+        custom_shock_cfg = {
+            "label": "Custom Dashboard Scenario",
+            "demand_multiplier": d_mult,
+            "shock_start_day": s_start,
+            "shock_duration_days": s_dur,
+            "tier_lead_time_delays": delays_dict,
+            "transport_capacity_ratio": t_cap,
+            "freight_cost_multiplier": 1.25 if t_cap < 1.0 else 1.0,
+            "tariff_cogs_increase_pct": tariff / 100.0,
+        }
+
+    with st.expander("Optional: test custom Mode B policy"):
+        enable_custom_pol = st.checkbox(
+            "Include my custom policy in simulation",
+            value=False,
+            help="Adds your manually tuned policy to the Digital Twin scorecard so you can compare it directly against the AI-generated policies.",
+        )
+        custom_policy_cfg = None
+        if enable_custom_pol:
+            c_alpha = st.slider(
+                "Order smoothing alpha",
+                0.08,
+                0.45,
+                0.16,
+                0.02,
+                help="Controls how aggressively orders react to inventory gaps. Higher -> faster reaction, but HIGHER Bullwhip swings; Lower -> steadier factory production & LOWER Bullwhip, but slower reaction to sudden spikes.",
+            )
+            c_z = st.slider(
+                "Dynamic safety stock z-score",
+                1.00,
+                2.58,
+                1.80,
+                0.05,
+                help="Confidence level for safety stock buffer (1.65 ≈ 95% service, 2.33 ≈ 99%). Higher -> fewer lost sales, but higher warehouse holding & spoilage cost; Lower -> lower holding cost, higher stockout risk.",
+            )
+            c_pre = st.slider(
+                "Pre-build buffer (days)",
+                0.0,
+                6.0,
+                2.0,
+                0.5,
+                help="Extra days of stock built BEFORE an upcoming event or shock window. Higher -> protects sales during surges, but too high on perishable FOODS increases spoilage cost.",
+            )
+            c_tr = st.slider(
+                "Cross-store transfer share (%)",
+                0,
+                35,
+                15,
+                5,
+                help="Max share of a store's shortfall that can be covered by transferring surplus stock from nearby stores. Higher -> prevents lost sales without extra factory orders, at a small transfer cost.",
+            )
+            c_exp = st.checkbox(
+                "Activate expedited freight",
+                value=False,
+                help="Uses faster rush shipping (cuts transit lead time by 35–50% at ~2x freight cost). ON -> prevents stockouts during severe delays, but lowers profit margin %; OFF -> protects margin.",
+            )
+            c_ot = st.checkbox(
+                "Allow factory overtime",
+                value=True,
+                help="Lets the Factory produce above normal capacity (+35% labor premium). ON -> prevents upstream backorders during surges at higher cost; OFF -> keeps production cost low and Bullwhip tight.",
+            )
+            custom_policy_cfg = {
+                "policy_name": "Planner_Custom_Policy",
+                "smoothing_alpha": c_alpha,
+                "service_level_z": c_z,
+                "prebuild_days": c_pre,
+                "transfer_share": c_tr / 100.0,
+                "expedite_transport": c_exp,
+                "allow_overtime": c_ot,
+                "rationale": "Custom replenishment policy configured by planner in sidebar.",
+            }
+
+    run_dash_btn = st.button(
+        "Run 4-agent simulation",
+        type="primary",
+        icon=":material/play_arrow:",
+        width="stretch",
+    )
+
+# === Execute Control Tower based on active mode ===
+if input_mode == "AI Control Tower chatbot":
+    with st.container(border=True):
+        st.subheader(":material/smart_toy: Natural-language what-if & disruption copilot")
+        st.caption(
+            "Ask any supply-chain scenario or paste an external supplier/weather alert. "
+            "Agent 1 extracts explicit parameters (never guessing vague durations) and runs the exact same 4-tier Digital Twin."
+        )
+        ex_cols = st.columns(3)
+        ex1 = ex_cols[0].button("FOODS_3 @ CA_3: +30% 14d + 10d delay", width="stretch")
+        ex2 = ex_cols[1].button("Heavy snow in Wisconsin (WI) for FOODS", width="stretch")
+        ex3 = ex_cols[2].button("HOUSEHOLD @ TX: 2-week factory delay", width="stretch")
+
+        chat_prompt = st.chat_input("e.g., What if demand for FOODS_3 in CA_3 jumps 30% for 14 days while our factory is delayed 10 days?")
+
+        active_query = None
+        if ex1:
+            active_query = "What happens if demand for FOODS_3 in CA_3 jumps 30% for the next 14 days while our factory has a 10 day delivery delay?"
+        elif ex2:
+            active_query = "Heavy snow warning in Wisconsin for FOODS next week — how should we protect fill rate and suppress Bullwhip?"
+        elif ex3:
+            active_query = "What if our factory has a 2 week delivery delay for HOUSEHOLD in Texas while demand stays normal?"
+        elif chat_prompt:
+            active_query = chat_prompt
+
+        if active_query:
+            st.session_state["last_chat_query"] = active_query
+            with st.spinner("Running 4-Agent Control Tower (Demand -> Inventory -> Digital Twin -> Coordinator)..."):
+                st.session_state["ct_result"] = run_control_tower(
+                    mode="chatbot",
+                    user_query=active_query,
+                    custom_policy=custom_policy_cfg,
+                    use_llm=use_llm,
+                    feed_df=feed_df,
+                    risk_df=risk_df,
+                    sc_config=sc_config,
+                )
+
+    if st.session_state["last_chat_query"]:
+        st.info(f"**Active Query:** {st.session_state['last_chat_query']}", icon=":material/chat:")
+
+else:
+    if run_dash_btn or st.session_state["ct_result"] is None:
+        with st.spinner("Running 4-Agent Control Tower on 56-day M5 Digital Twin..."):
+            st.session_state["ct_result"] = run_control_tower(
+                mode="dashboard",
+                scope=selected_scope,
+                preset_key=selected_preset if not customize_shock else None,
+                shock_cfg=custom_shock_cfg,
+                custom_policy=custom_policy_cfg,
+                use_llm=use_llm,
+                feed_df=feed_df,
+                risk_df=risk_df,
+                sc_config=sc_config,
+            )
+
+res = st.session_state["ct_result"]
+if res is None:
+    st.stop()
+
+brief = res["demand_brief"]
+sim = res["simulation"]
+coord = res["coordination"]
+ma = sim["mode_a_kpis"]
+mb = sim["best_mode_b_kpis"]
+
+# Surface anti-hallucination warning if vague disruption was detected
+if brief["needs_clarification"]:
+    st.warning(
+        f"{brief['clarification_note']} Showing bounded sensitivity sweep across {brief['sensitivity_delay_range']} delay days in the P&L & Trade-Offs tab.",
+        title="Clarification recommended — vague disruption duration",
+        icon=":material/warning:",
+    )
+
+# === Main 4-Tab Executive & Operational Layout ===
+tab_exec, tab_pnl, tab_twin, tab_forecast = st.tabs(
+    [
+        ":material/dashboard: Executive Control Tower",
+        ":material/compare_arrows: P&L & Policy Trade-Offs",
+        ":material/inventory_2: 4-Tier Digital Twin Deep Dive",
+        ":material/insights: Phase 1 Forecasting & SKU Risk",
+    ]
+)
+
+with tab_exec:
+    # Context strip
+    scope_label = ", ".join(f"{k}={v}" for k, v in brief["scope"].items()) if brief["scope"] else "Full 140-SKU Network"
+    st.markdown(
+        f"**Active Scenario:** `{brief['shock_cfg']['label']}` · **Scope:** `{scope_label}` "
+        f"(`{brief['scope_meta']['num_series']}` series, 56 days) · "
+        f"**Winning Tier:** `{mb['decision_tier']}` · "
+        f"**Parser:** `{brief['parser_source']}` · **Memo:** `{coord['memo_source']}`"
+    )
+
+    # Top 5 KPI Cards (consistent border=True, deltas, and plain-English hover tooltips)
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric(
+        "Factory Bullwhip Ratio",
+        f"{mb['factory_bullwhip']:.2f}x",
+        f"{-mb['bullwhip_reduction_pct']:+.1f}% vs Mode A ({ma['factory_bullwhip']:.2f}x)",
+        delta_color="inverse",
+        border=True,
+        help="Measures how wildly Factory orders swing compared to real customer demand. Closer to 1.0x (or below) = calm, stable factory; >2.0x = severe Bullwhip swings.",
+    )
+    k2.metric(
+        "Retail Fill Rate",
+        f"{mb['fill_rate_pct']:.2f}%",
+        f"{mb['fill_rate_gain_pts']:+.2f} pts vs Mode A",
+        border=True,
+        help="Percentage of customer demand successfully fulfilled from store shelves without stockouts. Target >= 98% for Tier 1.",
+    )
+    k3.metric(
+        "Lost Revenue Saved",
+        f"${mb['lost_revenue_saved_usd']:,.2f}",
+        f"Mode B lost: ${mb['lost_revenue_usd']:,.2f}",
+        border=True,
+        help="Sales dollars protected by preventing store stockouts compared to Traditional Siloed Mode A.",
+    )
+    k4.metric(
+        "Net Profit (56d)",
+        f"${mb['net_profit_usd']:,.2f}",
+        f"${mb['net_profit_gain_usd']:+,.2f} vs Mode A",
+        border=True,
+        help="Revenue minus product cost and all supply chain costs (storage, spoilage, shipping, transfers, overtime, and backorder penalties).",
+    )
+    k5.metric(
+        "Net Profit Margin",
+        f"{mb['net_profit_margin_pct']:.2f}%",
+        f"{mb['margin_delta_pts']:+.2f} pts vs Mode A",
+        border=True,
+        help="Share of revenue kept as Net Profit. During extreme high-demand surges, margin % may dip slightly if rush shipping is used while total Net Profit ($) still rises.",
+    )
+
+    # Executive S&OP Brief + Procurement & Production Cards
+    left_col, right_col = st.columns([1.35, 1.0])
+    with left_col:
+        with st.container(border=True):
+            st.subheader(":material/assignment_turned_in: Agent 4 — Executive S&OP Decision Brief")
+            st.markdown(coord["executive_memo"])
+
+    with right_col:
+        proc = coord["procurement_adjustments"]
+        prod = coord["production_adjustments"]
+        with st.container(border=True):
+            st.subheader(":material/local_shipping: Coordinated Procurement Adjustments")
+            st.markdown(
+                f"- **Winning Policy:** `{coord['recommended_policy_name']}`\n"
+                f"- **Shared Forecast:** Broadcast to all 4 tiers (`alpha={proc['smoothing_alpha']}`, `z={proc['dynamic_safety_stock_z']}`)\n"
+                f"- **Pre-Build / Transfers:** `{proc['prebuild_days']}d` pre-build · `{proc['cross_store_transfer_share_pct']}%` transfer share\n"
+                f"- **Expedited Freight:** `{'Active' if proc['expedite_transport_enabled'] else 'Off'}`\n"
+                f"- **Warehouse Peak Order Cut:** **`-{proc['warehouse_peak_order_reduction_pct']}%`**"
+            )
+        with st.container(border=True):
+            st.subheader(":material/factory: Coordinated Production Adjustments")
+            st.markdown(
+                f"- **Target Factory Run-Rate:** **`{prod['factory_avg_daily_production_units']}` units/day**\n"
+                f"- **Factory Peak Order Cut:** `{prod['factory_peak_order_mode_a_units']}` → **`{prod['factory_peak_order_mode_b_units']}` units/day (`-{prod['factory_peak_order_reduction_pct']}%`)**\n"
+                f"- **Overtime Policy:** `{'Allowed' if prod['overtime_allowed'] else 'Disabled'}` "
+                f"(`Mode A: ${prod['overtime_cost_mode_a_usd']:,.2f}` → `Mode B: ${prod['overtime_cost_mode_b_usd']:,.2f}`)"
+            )
+
+    st.plotly_chart(
+        _build_bullwhip_wave_chart(sim["mode_a_trace"], sim["best_mode_b_trace"], sim["best_policy_name"]),
+        width="stretch",
+    )
+
+with tab_pnl:
+    st.subheader("3-Tier Executive Priority & P&L Trade-Off Comparison")
+    tier_reps = sim["tier_representatives"]
+    if tier_reps:
+        t_cols = st.columns(len(tier_reps))
+        for idx, (t_label, t_kpi) in enumerate(tier_reps.items()):
+            with t_cols[idx]:
+                with st.container(border=True):
+                    st.markdown(f"**{t_label}**")
+                    st.caption(f"Policy: `{t_kpi['policy_name']}`")
+                    st.markdown(
+                        f"- **Factory Bullwhip:** `{t_kpi['factory_bullwhip']:.2f}x`\n"
+                        f"- **Fill Rate:** `{t_kpi['fill_rate_pct']:.2f}%` (Lost Rev: `${t_kpi['lost_revenue_usd']:,.2f}`)\n"
+                        f"- **Gross Revenue:** `${t_kpi['gross_revenue_usd']:,.2f}`\n"
+                        f"- **Supply Chain Cost:** `${t_kpi['total_sc_cost_usd']:,.2f}`\n"
+                        f"- **Net Profit:** **`${t_kpi['net_profit_usd']:,.2f}`** (`{t_kpi['net_profit_margin_pct']:.2f}%` margin)"
+                    )
+
+    st.plotly_chart(_build_cost_breakdown_chart(ma, mb), width="stretch")
+
+    st.subheader("Full Policy Simulation Scorecard (Mode A vs. All Evaluated Mode B Policies)")
+    if sim["fallback_triggered"]:
+        st.info(f"Agent 2 fallback refinement loop was triggered (`{sim['fallback_source']}`).", icon=":material/autorenew:")
+    display_cols = [
+        "policy_name",
+        "decision_tier",
+        "factory_bullwhip",
+        "fill_rate_pct",
+        "gross_revenue_usd",
+        "lost_revenue_usd",
+        "total_sc_cost_usd",
+        "net_profit_usd",
+        "net_profit_margin_pct",
+    ]
+    st.dataframe(sim["scorecard_df"][display_cols], width="stretch", hide_index=True)
+
+    if sim["sensitivity_sweep"]:
+        st.subheader("Bounded Delay Sensitivity Sweep (Anti-Hallucination Range)")
+        sweep_df = pd.DataFrame(sim["sensitivity_sweep"])
+        st.dataframe(sweep_df, width="stretch", hide_index=True)
+
+with tab_twin:
+    st.plotly_chart(_build_bullwhip_ladder_chart(ma, mb), width="stretch")
+
+    tier_labels = {t: sc_config["tiers"][t]["label"] for t in TIER_ORDER}
+    selected_tier = st.segmented_control(
+        "Inspect supply chain tier",
+        options=TIER_ORDER,
+        default="factory",
+        format_func=lambda t: tier_labels[t],
+    )
+    if selected_tier:
+        st.plotly_chart(
+            _build_tier_deep_dive_chart(
+                sim["mode_a_trace"], sim["best_mode_b_trace"], selected_tier, tier_labels[selected_tier]
+            ),
+            width="stretch",
+        )
+
+    with st.expander("View underlying 4-tier asymmetric parameters (supply_chain_config.json)"):
+        tier_cfg_rows = [
+            {
+                "Tier": sc_config["tiers"][t]["label"],
+                "Annual Holding %": f"{sc_config['tiers'][t]['annual_holding_cost_pct'] * 100:.0f}%",
+                "Base Lead Time (d)": sc_config["tiers"][t]["base_lead_time_days"],
+                "Storage Cap (days)": sc_config["tiers"][t]["storage_capacity_days_of_cover"],
+                "COGS % of Retail": f"{sc_config['tiers'][t]['cogs_pct_of_retail_price'] * 100:.0f}%",
+                "Backorders Allowed": sc_config["tiers"][t]["backorder_allowed"],
+            }
+            for t in TIER_ORDER
+        ]
+        st.dataframe(pd.DataFrame(tier_cfg_rows), width="stretch", hide_index=True)
+
+with tab_forecast:
+    st.subheader("Phase 1 — Volume-Weighted Forecast Accuracy (CUDA XGB_Lean_Model, 28-Day Test)")
+    if "overall" in phase1_tables:
+        ov = phase1_tables["overall"].iloc[0]
+        f1, f2, f3, f4 = st.columns(4)
+        f1.metric("Store-SKU Weekly WMAPE", f"{ov['pooled_weekly_wmape_pct']:.2f}%", f"-{ov['weekly_wmape_improvement_pts']:.2f} pts vs 28d Trend", delta_color="inverse", border=True)
+        f2.metric("Network Weekly WMAPE (10 Stores)", f"{ov['network_weekly_wmape_pct']:.2f}%", f"Trend: {ov['trend_network_weekly_wmape_pct']:.2f}%", border=True)
+        f3.metric("Forecast Bias (%)", f"{ov['forecast_bias_pct']:+.2f}%", "Healthy near-zero bias", border=True)
+        f4.metric("28-Day Forecast vs Actual", f"{ov['forecast_units']:,.0f}", f"Actual: {ov['actual_units']:,.0f} units", border=True)
+
+    c_left, c_right = st.columns(2)
+    with c_left:
+        if "daily_test" in phase1_tables:
+            dt = phase1_tables["daily_test"]
+            fig_fc = go.Figure()
+            fig_fc.add_trace(go.Scatter(x=dt["date"], y=dt["sales"], name="Actual POS Sales", mode="lines+markers"))
+            fig_fc.add_trace(go.Scatter(x=dt["date"], y=dt["final_forecast"], name="XGBoost Forecast", mode="lines+markers"))
+            fig_fc.add_trace(go.Scatter(x=dt["date"], y=dt["trend_forecast_28_days"], name="Naive 28d Trend", line=dict(dash="dash")))
+            fig_fc.update_layout(title="28-Day Test: Daily Total Actual vs. XGBoost Forecast", yaxis_title="Total Units", hovermode="x unified", margin=dict(l=20, r=20, t=55, b=20))
+            st.plotly_chart(fig_fc, width="stretch")
+
+    with c_right:
+        fig_risk = px.scatter(
+            risk_df,
+            x="adi",
+            y="cv2",
+            color="cat_id",
+            symbol="demand_class",
+            hover_data=["item_id", "dept_id", "val_bias_pct", "val_weekly_wmape_pct"],
+            log_x=True,
+            log_y=True,
+            title="Bullwhip Risk Matrix — 140 SKUs (Syntetos-Boylan ADI vs. CV²)",
+        )
+        fig_risk.add_vline(x=config.ADI_THRESHOLD, line_dash="dash", line_color="red")
+        fig_risk.add_hline(y=config.CV2_THRESHOLD, line_dash="dash", line_color="blue")
+        fig_risk.update_layout(margin=dict(l=20, r=20, t=55, b=20))
+        st.plotly_chart(fig_risk, width="stretch")
+
+    if "by_dept" in phase1_tables:
+        st.subheader("Volume-Weighted Accuracy & Bias by Department")
+        dept_cols = [
+            "dept_id",
+            "actual_units",
+            "forecast_units",
+            "forecast_bias_pct",
+            "pooled_weekly_wmape_pct",
+            "network_weekly_wmape_pct",
+            "weekly_wmape_improvement_pts",
+        ]
+        st.dataframe(phase1_tables["by_dept"][dept_cols], width="stretch", hide_index=True)

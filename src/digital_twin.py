@@ -323,38 +323,25 @@ def simulate_supply_chain(
             if mode == "mode_a":
                 alpha = float(mode_a_cfg["order_ema_alpha"])
                 st["ema_demand"] = alpha * observed_signal + (1.0 - alpha) * st["ema_demand"]
-                panic_mult = float(mode_a_cfg["panic_safety_stock_multiplier"]) if st["on_hand"] < base_demand * (init_cover * 0.6) else 1.0
-                target_stock = st["ema_demand"] * (base_lt + init_cover * panic_mult)
+                panic_mult = float(mode_a_cfg["panic_safety_stock_multiplier"]) if st["on_hand"] < base_demand * (init_cover * 0.7) else 1.0
+                # Siloed tiers react to perceived effective lead time + panic safety stock + shortage gaming
+                target_stock = st["ema_demand"] * (eff_lt + init_cover * panic_mult)
                 gaming_boost = st["new_shortfall"] * float(mode_a_cfg["shortage_gaming_inflation_factor"])
                 raw_order = max(
                     0.0,
                     st["ema_demand"] + float(mode_a_cfg["inventory_adjustment_gain"]) * (target_stock - inv_position) + gaming_boost,
                 )
-                raw_order = min(raw_order, base_demand * 3.0)
-
-                review_cycle = int(tcfg["order_review_cycle_days"])
-                if mode_a_cfg["order_batching_enabled"] and review_cycle > 1:
-                    if day_num % review_cycle == 0:
-                        moq = base_demand * float(tcfg["moq_days_of_demand"])
-                        batched = raw_order * review_cycle
-                        order_qty = min(
-                            base_demand * review_cycle * 2.5,
-                            math.ceil(batched / max(1.0, moq)) * moq if batched > 0 else 0.0,
-                        )
-                    else:
-                        order_qty = 0.0
-                else:
-                    order_qty = raw_order
+                order_qty = min(raw_order, base_demand * 2.6)
             else:
                 # Mode B: APIOBPCS smoothed shared forecast + Dynamic Safety Stock + gradual pre-build
                 st["smoothed_fc"] = 0.25 * shared_fc + 0.75 * st["smoothed_fc"]
                 z_val = float(policy["service_level_z"])
                 dyn_ss = z_val * sigma_error * math.sqrt(max(1, eff_lt))
                 prebuild_target = st["smoothed_fc"] * float(policy["prebuild_days"]) if (in_shock or row["shock_lead_warning"]) else 0.0
-                target_stock = st["smoothed_fc"] * (eff_lt + init_cover * 0.6) + dyn_ss + prebuild_target
+                target_stock = st["smoothed_fc"] * (eff_lt + init_cover * 0.65) + dyn_ss + prebuild_target
                 smooth_alpha = float(policy["smoothing_alpha"])
                 desired_order = max(0.0, st["smoothed_fc"] + smooth_alpha * (target_stock - inv_position))
-                damping = 0.35 if tier != "factory" else 0.25
+                damping = 0.35 if tier != "factory" else 0.28
                 order_qty = damping * desired_order + (1.0 - damping) * st["prev_order"]
 
             # Factory production capacity & overtime accounting
