@@ -175,3 +175,8 @@ EXPECTED_M5_DTYPES: dict[str, str] = {
 # === Standardized Logging Format ===
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+# === Google AI Studio (Gemini) Settings ===
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_TEMPERATURE = 0.1
+DEFAULT_SHOCK_START_DAY = 15
